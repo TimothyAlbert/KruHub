@@ -16,4 +16,19 @@ class ExampleTest extends TestCase
 
         $response->assertStatus(200);
     }
+
+    public function test_local_web_origin_can_call_the_api(): void
+    {
+        $response = $this->call('OPTIONS', '/api/login', [], [], [], [
+            'HTTP_ORIGIN' => 'http://localhost:5000',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'content-type',
+        ]);
+
+        $response->assertNoContent();
+        $response->assertHeader(
+            'Access-Control-Allow-Origin',
+            'http://localhost:5000',
+        );
+    }
 }

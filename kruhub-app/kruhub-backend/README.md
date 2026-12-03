@@ -1,3 +1,36 @@
+## KruHub backend
+
+### Menjalankan secara lokal
+
+Persyaratan: PHP 8.2+, Composer, dan ekstensi PDO SQLite.
+
+Jalankan perintah berikut dari folder `kruhub-backend` di PowerShell:
+
+```powershell
+composer install
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+if (!(Test-Path database\local.sqlite)) { New-Item -ItemType File database\local.sqlite | Out-Null }
+php artisan key:generate
+php artisan migrate
+php artisan serve --host=0.0.0.0 --port=8000
+```
+
+API lokal tersedia di `http://localhost:8000/api`; endpoint health check ada di
+`http://localhost:8000/up`. File SQLite `database/local.sqlite` hanya untuk
+pengembangan lokal dan tidak ikut disimpan ke Git.
+
+Backend mendengarkan semua antarmuka jaringan supaya emulator/perangkat dapat
+mengaksesnya. Untuk perangkat fisik, izinkan port 8000 di firewall lokal.
+Jangan gunakan konfigurasi HTTP ini untuk server publik.
+
+### Pengujian
+
+```powershell
+php artisan test
+```
+
+---
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 <p align="center">

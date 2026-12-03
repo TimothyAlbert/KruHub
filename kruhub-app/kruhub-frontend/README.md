@@ -1,17 +1,26 @@
-# kruhub_mobile
+# KruHub mobile
 
-A new Flutter project.
+## Menjalankan secara lokal
 
-## Getting Started
+Jalankan backend sesuai petunjuk di `../kruhub-backend/README.md`, lalu jalankan
+perintah berikut dari folder `kruhub-frontend`:
 
-This project is a starting point for a Flutter application.
+```powershell
+flutter pub get
+flutter run
+```
 
-A few resources to get you started if this is your first Flutter project:
+Secara default aplikasi memakai `http://localhost:8000/api` di web, desktop,
+dan simulator iOS; Android Emulator memakai `http://10.0.2.2:8000/api`.
+Untuk perangkat Android fisik, arahkan ke alamat IP komputer di jaringan lokal:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```powershell
+flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8000/api
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Ganti alamat contoh dengan IP komputer yang menjalankan backend. Perangkat dan
+komputer harus berada di jaringan yang sama, dan port 8000 harus diizinkan oleh
+firewall.
+
+Untuk memakai API lokal lain, atur `API_BASE_URL` dengan format
+`http://<host>:<port>/api`.
