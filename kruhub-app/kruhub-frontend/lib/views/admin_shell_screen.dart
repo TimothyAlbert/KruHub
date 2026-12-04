@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'admin_dashboard_screen.dart';
+import 'admin_projects_screen.dart';
+import 'admin_reports_screen.dart';
+import 'admin_settings_screen.dart';
 
 class AdminShellScreen extends StatefulWidget {
   const AdminShellScreen({super.key});
@@ -14,21 +17,9 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
 
   final List<Widget> _screens = const [
     AdminDashboardScreen(),
-    _AdminPlaceholderScreen(
-      title: 'Project CMS',
-      subtitle: 'Kelola proyek, status, dan timeline',
-      icon: Icons.folder_copy_rounded,
-    ),
-    _AdminPlaceholderScreen(
-      title: 'Reports',
-      subtitle: 'Analitik, review, dan ringkasan operasional',
-      icon: Icons.analytics_rounded,
-    ),
-    _AdminPlaceholderScreen(
-      title: 'Settings',
-      subtitle: 'Konfigurasi platform dan akses admin',
-      icon: Icons.settings_rounded,
-    ),
+    AdminProjectsScreen(),
+    AdminReportsScreen(),
+    AdminSettingsScreen(),
   ];
 
   @override
@@ -74,55 +65,6 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
             BottomNavigationBarItem(
               icon: Icon(Icons.settings_rounded),
               label: 'Settings',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AdminPlaceholderScreen extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-
-  const _AdminPlaceholderScreen({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1C1C1E),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Icon(icon, color: Colors.white, size: 34),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.grey, fontSize: 14),
             ),
           ],
         ),

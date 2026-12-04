@@ -15,6 +15,10 @@ class DashboardController extends Controller
         // Ambil Project ID dari header X-Project-ID
         $teamId = $request->header('X-Project-ID');
 
+        if (!$teamId && strtolower((string) $request->user()->role) === 'admin') {
+            return response()->json($this->adminSummaryData());
+        }
+
         if (!$teamId) {
             return response()->json([
                 'total_tasks' => 0,
@@ -27,6 +31,11 @@ class DashboardController extends Controller
                 'maintenance_assets' => 0,
                 'total_team_members' => 0,
             ]);
+        }
+
+        $team = Team::findOrFail($teamId);
+        if (!$team->canAccessProject($request->user())) {
+            return response()->json(['message' => 'Anda tidak memiliki akses ke project ini.'], 403);
         }
 
         $tasks = Task::where('team_id', $teamId)->get();
@@ -48,6 +57,35 @@ class DashboardController extends Controller
             'maintenance_assets' => $assets->where('status', 'Maintenance')->count(),
             'total_team_members' => $membersCount,
         ]);
+    }
+
+    private function adminSummaryData(): array
+    {
+        return [
+            'stats' => [
+                'total_projects' => Team::count(),
+                'active_projects' => Team::where('project_status', 'Active')->count(),
+                'total_members' => User::count(),
+                'total_tasks' => Task::count(),
+                'pending_tasks' => Task::whereIn('status', ['In Progress', 'Review'])->count(),
+                'total_assets' => Asset::count(),
+            ],
+            'projects' => Team::select('id', 'name', 'project_status')
+                ->withCount('members')
+                ->orderByDesc('updated_at')
+                ->take(5)
+                ->get(),
+            'recent_tasks' => Task::select('id', 'team_id', 'title', 'status', 'updated_at')
+                ->with('team:id,name')
+                ->orderByDesc('updated_at')
+                ->take(5)
+                ->get(),
+            'recent_assets' => Asset::select('id', 'team_id', 'name', 'category', 'status', 'updated_at')
+                ->with('team:id,name')
+                ->orderByDesc('updated_at')
+                ->take(5)
+                ->get(),
+        ];
     }
 
     public function adminDashboard()

@@ -35,13 +35,18 @@ class Team extends Model
     public function members()
     {
         return $this->belongsToMany(User::class, 'team_user')
-            ->withPivot(['role', 'division_id'])
+            ->withPivot(['role', 'division_id', 'division_role'])
             ->withTimestamps();
     }
 
     public function divisions()
     {
         return $this->hasMany(Division::class, 'team_id');
+    }
+
+    public function joinRequests()
+    {
+        return $this->hasMany(TeamJoinRequest::class);
     }
 
     public function owner()
@@ -87,7 +92,9 @@ class Team extends Model
     {
         $member = $this->members()->where('users.id', $user->id)->first();
 
-        if (!$member || ($member->pivot->role ?? null) !== 'division_lead') {
+        if (!$member ||
+            ($member->pivot->division_role ?? null) !== 'division_lead' ||
+            !$member->pivot?->division_id) {
             return false;
         }
 
@@ -103,6 +110,13 @@ class Team extends Model
         $memberDivision = Division::find($memberDivisionId);
 
         return strtolower((string) ($memberDivision?->name ?? '')) === strtolower(trim((string) $division));
+    }
+
+    public function canAccessProject(User $user): bool
+    {
+        return strtolower(trim((string) $user->role)) === 'admin'
+            || $this->isOwner($user)
+            || $this->members()->where('users.id', $user->id)->exists();
     }
 
     public function getUserDivision(User $user): ?string

@@ -24,3 +24,17 @@ firewall.
 
 Untuk memakai API lokal lain, atur `API_BASE_URL` dengan format
 `http://<host>:<port>/api`.
+
+### APK debug untuk uji coba
+
+Bangun APK debug-signed dari PowerShell:
+
+```powershell
+flutter build apk --debug
+```
+
+Hasilnya tersedia di
+`build\app\outputs\flutter-apk\app-debug.apk`. Konfigurasi default memakai
+`10.0.2.2` pada Android Emulator; untuk perangkat fisik, sertakan
+`--dart-define=API_BASE_URL=http://<IP-komputer>:8000/api` saat build. APK
+debug hanya untuk pengujian lokal, bukan distribusi publik.

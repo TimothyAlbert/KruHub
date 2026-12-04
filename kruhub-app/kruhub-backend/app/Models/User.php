@@ -28,6 +28,10 @@ class User extends Authenticatable
         'bio',
     ];
 
+    protected $casts = [
+        'preferences' => 'array',
+    ];
+
     protected $hidden = [
         'password',
         'remember_token',
@@ -41,7 +45,7 @@ class User extends Authenticatable
     public function teams()
     {
         return $this->belongsToMany(Team::class, 'team_user')
-            ->withPivot(['role', 'division_id'])
+            ->withPivot(['role', 'division_id', 'division_role'])
             ->withTimestamps();
     }
 
@@ -87,7 +91,7 @@ class User extends Authenticatable
 
         return $team->members()
             ->where('users.id', $this->id)
-            ->wherePivot('role', 'division_lead')
+            ->wherePivot('division_role', 'division_lead')
             ->exists();
     }
 }

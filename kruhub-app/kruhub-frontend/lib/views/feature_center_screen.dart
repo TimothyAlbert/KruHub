@@ -6,6 +6,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../services/api_service.dart';
+
 class FeatureCenterScreen extends StatefulWidget {
   const FeatureCenterScreen({super.key});
 
@@ -45,22 +47,38 @@ class _FeatureCenterScreenState extends State<FeatureCenterScreen> {
     });
 
     try {
-      await _initNotifications();
-      await _requestLocationPermission();
+      if (_preferenceEnabled('notifications_enabled', defaultValue: true)) {
+        await _initNotifications();
+      }
+      if (_preferenceEnabled('location_tracking', defaultValue: false)) {
+        await _requestLocationPermission();
+      }
       _startSensorTracking();
-      setState(() {
-        _statusMessage = 'Semua fitur pendukung siap dipakai';
-      });
+      if (mounted) {
+        setState(() {
+          _statusMessage = 'Fitur perangkat siap digunakan';
+        });
+      }
     } catch (error) {
-      setState(() {
-        _errorMessage = error.toString();
-        _statusMessage = 'Beberapa fitur belum aktif';
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = error.toString();
+          _statusMessage = 'Beberapa fitur belum aktif';
+        });
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  bool _preferenceEnabled(String key, {required bool defaultValue}) {
+    final preferences = ApiService.currentUserProfile?['preferences'];
+    if (preferences is Map && preferences[key] is bool) {
+      return preferences[key] as bool;
+    }
+    return defaultValue;
   }
 
   Future<void> _initNotifications() async {
@@ -126,11 +144,28 @@ class _FeatureCenterScreenState extends State<FeatureCenterScreen> {
   }
 
   Future<void> _sendNotification() async {
+    if (!_preferenceEnabled('notifications_enabled', defaultValue: true)) {
+      setState(() => _errorMessage = 'Aktifkan notifikasi dari halaman profil.');
+      return;
+    }
     if (!_notificationReady) {
       setState(() => _errorMessage = 'Izin notifikasi belum diberikan.');
       return;
     }
 
+    final now = DateTime.now();
+    final result = await ApiService.sendNotification(
+      title: 'Pengingat KruHub',
+      body:
+          'Pengingat dibuat dari Smart Tools pada ${TimeOfDay.fromDateTime(now).format(context)}.',
+    );
+    if (!mounted) return;
+    if (result['success'] != true) {
+      setState(() => _errorMessage = result['message']?.toString());
+      return;
+    }
+
+    final pushSent = result['data']?['push_sent'] == true;
     const androidDetails = AndroidNotificationDetails(
       'kruhub_alerts',
       'KruHub Alerts',
@@ -140,17 +175,26 @@ class _FeatureCenterScreenState extends State<FeatureCenterScreen> {
     );
     const notificationDetails = NotificationDetails(android: androidDetails);
 
-    await _notificationsPlugin.show(
-      id: 1,
-      title: 'Notifikasi KruHub',
-      body: 'Task atau asset Anda sudah siap ditinjau.',
-      notificationDetails: notificationDetails,
-    );
-
-    setState(() => _statusMessage = 'Notifikasi berhasil dikirim');
+    if (!pushSent) {
+      await _notificationsPlugin.show(
+        id: now.millisecondsSinceEpoch.remainder(100000),
+        title: 'Pengingat KruHub',
+        body:
+            'Pengingat dibuat dari Smart Tools pada ${TimeOfDay.fromDateTime(now).format(context)}.',
+        notificationDetails: notificationDetails,
+      );
+    }
+    setState(() {
+      _errorMessage = null;
+      _statusMessage = 'Notifikasi tersimpan di inbox KruHub';
+    });
   }
 
   Future<void> _refreshLocation() async {
+    if (!_preferenceEnabled('location_tracking', defaultValue: false)) {
+      setState(() => _errorMessage = 'Aktifkan pelacakan lokasi dari halaman profil.');
+      return;
+    }
     setState(() => _isLoading = true);
     try {
       final permission = await Permission.locationWhenInUse.request();

@@ -3,16 +3,72 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Models\PlatformSetting;
 use App\Models\User;
 use App\Models\UserDeviceToken;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
+use Illuminate\Auth\Notifications\ResetPassword;
 
 class AuthController extends Controller
 {
+    public function sendPasswordResetLink(Request $request)
+    {
+        $validated = $request->validate(['email' => 'required|email']);
+
+        ResetPassword::createUrlUsing(function (User $user, string $token) {
+            return url('/reset-password/' . $token . '?email=' . urlencode($user->email));
+        });
+
+        $status = Password::sendResetLink($validated);
+
+        if ($status === Password::RESET_THROTTLED) {
+            return response()->json([
+                'message' => 'Permintaan reset terlalu sering. Coba kembali beberapa saat lagi.',
+            ], 429);
+        }
+
+        return response()->json([
+            'message' => 'Jika email terdaftar, instruksi reset password akan dikirim.',
+        ]);
+    }
+
+    public function resetPassword(Request $request)
+    {
+        $validated = $request->validate([
+            'token' => 'required|string',
+            'email' => 'required|email',
+            'password' => 'required|string|min:6|confirmed',
+        ]);
+
+        $status = Password::reset($validated, function (User $user, string $password) {
+            $user->forceFill([
+                'password' => Hash::make($password),
+                'remember_token' => Str::random(60),
+            ])->save();
+            $user->tokens()->delete();
+        });
+
+        if ($status !== Password::PASSWORD_RESET) {
+            return response()->json([
+                'message' => 'Token reset tidak valid atau sudah kedaluwarsa.',
+            ], 422);
+        }
+
+        return response()->json(['message' => 'Password berhasil diubah. Silakan masuk kembali.']);
+    }
+
     // 1. REGISTER
     public function register(Request $request)
     {
+        if (!PlatformSetting::valueFor('allow_registrations', true)) {
+            return response()->json([
+                'message' => 'Pendaftaran akun sedang dinonaktifkan oleh administrator.',
+            ], 403);
+        }
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
@@ -63,7 +119,49 @@ class AuthController extends Controller
     // 3. USER PROFILE
     public function user(Request $request)
     {
-        return response()->json($request->user());
+        return response()->json($this->sanitizeUser($request->user()));
+    }
+
+    public function updateProfile(Request $request)
+    {
+        $user = $request->user();
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:255',
+            'email' => 'sometimes|required|string|email|max:255|unique:users,email,' . $user->id,
+            'position' => 'sometimes|nullable|string|max:255',
+            'phone' => 'sometimes|nullable|string|max:255',
+            'bio' => 'sometimes|nullable|string|max:1000',
+        ]);
+
+        $user->fill($validated)->save();
+
+        return response()->json([
+            'message' => 'Profil berhasil diperbarui.',
+            'user' => $this->sanitizeUser($user->fresh()),
+        ]);
+    }
+
+    public function updatePreferences(Request $request)
+    {
+        $validated = $request->validate([
+            'preferences' => 'required|array',
+            'preferences.notifications_enabled' => 'sometimes|boolean',
+            'preferences.keyboard_safe_mode' => 'sometimes|boolean',
+            'preferences.location_tracking' => 'sometimes|boolean',
+            'preferences.dark_mode' => 'sometimes|boolean',
+        ]);
+
+        $user = $request->user();
+        $user->preferences = array_merge(
+            $user->preferences ?? [],
+            $validated['preferences'],
+        );
+        $user->save();
+
+        return response()->json([
+            'message' => 'Preferensi berhasil disimpan.',
+            'preferences' => $user->preferences,
+        ]);
     }
 
     // 3b. LIST ALL USERS (ADMIN ONLY)
@@ -239,6 +337,7 @@ class AuthController extends Controller
             'position' => $user->position,
             'phone' => $user->phone,
             'bio' => $user->bio,
+            'preferences' => $user->preferences ?? [],
             'created_at' => $user->created_at,
             'updated_at' => $user->updated_at,
         ];

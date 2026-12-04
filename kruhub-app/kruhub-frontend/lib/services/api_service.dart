@@ -23,6 +23,7 @@ class ApiService {
   static String? currentUserRole;
   static int? currentUserId;
   static String? activeProjectId;
+  static Map<String, dynamic>? currentUserProfile;
 
   static bool get isCurrentUserAdmin =>
       (currentUserRole ?? '').toLowerCase() == 'admin';
@@ -57,6 +58,13 @@ class ApiService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         token = data['token'] ?? data['access_token'];
+        if (data['user'] is Map) {
+          currentUserProfile = Map<String, dynamic>.from(data['user']);
+          currentUserRole = currentUserProfile?['role']?.toString();
+          currentUserId = int.tryParse(
+            currentUserProfile?['id']?.toString() ?? '',
+          );
+        }
         return true;
       }
       return false;
@@ -110,6 +118,8 @@ class ApiService {
     } finally {
       token = null;
       currentUserRole = null;
+      currentUserId = null;
+      currentUserProfile = null;
       activeProjectId = null;
     }
   }
@@ -125,6 +135,7 @@ class ApiService {
       );
       if (response.statusCode == 200) {
         final profile = jsonDecode(response.body);
+        currentUserProfile = Map<String, dynamic>.from(profile);
         currentUserRole = (profile['role'] ?? '').toString();
         currentUserId = profile['id'] is int
             ? profile['id'] as int
@@ -143,6 +154,202 @@ class ApiService {
     }
   }
 
+  static Future<Map<String, dynamic>> updateProfile({
+    required String name,
+    required String email,
+    String? position,
+    String? phone,
+    String? bio,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/user/profile'),
+        headers: headers,
+        body: jsonEncode({
+          'name': name,
+          'email': email,
+          'position': position,
+          'phone': phone,
+          'bio': bio,
+        }),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 && data['user'] is Map) {
+        currentUserProfile = Map<String, dynamic>.from(data['user']);
+        return {'success': true, 'data': currentUserProfile};
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Gagal memperbarui profil',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Koneksi error: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> updatePreferences(
+    Map<String, bool> preferences,
+  ) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/user/preferences'),
+        headers: headers,
+        body: jsonEncode({'preferences': preferences}),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        currentUserProfile = {
+          ...?currentUserProfile,
+          'preferences': data['preferences'] ?? preferences,
+        };
+        return {'success': true, 'data': data['preferences']};
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Gagal menyimpan preferensi',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Koneksi error: $e'};
+    }
+  }
+
+  static Future<List<dynamic>> getNotifications() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/notifications'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat notifikasi'
+          : 'Respons notifikasi tidak valid',
+    );
+  }
+
+  static Future<void> markNotificationRead(String id) async {
+    final response = await http.patch(
+      Uri.parse('$baseUrl/notifications/$id/read'),
+      headers: headers,
+    );
+    if (response.statusCode != 200) {
+      final data = jsonDecode(response.body);
+      throw Exception(data['message'] ?? 'Gagal memperbarui notifikasi');
+    }
+  }
+
+  static Future<void> markAllNotificationsRead() async {
+    final response = await http.patch(
+      Uri.parse('$baseUrl/notifications/read-all'),
+      headers: headers,
+    );
+    if (response.statusCode != 200) {
+      final data = jsonDecode(response.body);
+      throw Exception(data['message'] ?? 'Gagal memperbarui notifikasi');
+    }
+  }
+
+  static Future<Map<String, dynamic>> sendNotification({
+    required String title,
+    required String body,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/notifications/send'),
+      headers: headers,
+      body: jsonEncode({
+        'title': title,
+        'body': body,
+        'type': 'smart_tools_reminder',
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) return {'success': true, 'data': data};
+    return {
+      'success': false,
+      'message': data['message'] ?? 'Gagal membuat notifikasi',
+    };
+  }
+
+  static Future<List<dynamic>> getAdminProjects() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/admin/projects'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat project'
+          : 'Respons project tidak valid',
+    );
+  }
+
+  static Future<Map<String, dynamic>> updateAdminProject(
+    int projectId,
+    Map<String, dynamic> changes,
+  ) async {
+    final response = await http.put(
+      Uri.parse('$baseUrl/admin/projects/$projectId'),
+      headers: headers,
+      body: jsonEncode(changes),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) return {'success': true, 'data': data};
+    return {
+      'success': false,
+      'message': data['message'] ?? 'Gagal memperbarui project',
+    };
+  }
+
+  static Future<Map<String, dynamic>> deleteAdminProject(int projectId) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/admin/projects/$projectId'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) return {'success': true, 'data': data};
+    return {
+      'success': false,
+      'message': data['message'] ?? 'Gagal mengarsipkan project',
+    };
+  }
+
+  static Future<Map<String, dynamic>> getAdminSettings() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/admin/settings'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat pengaturan'
+          : 'Respons pengaturan tidak valid',
+    );
+  }
+
+  static Future<Map<String, dynamic>> updateAdminSettings(
+    Map<String, bool> settings,
+  ) async {
+    final response = await http.put(
+      Uri.parse('$baseUrl/admin/settings'),
+      headers: headers,
+      body: jsonEncode(settings),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is Map) {
+      return {'success': true, 'data': Map<String, dynamic>.from(data)};
+    }
+    return {
+      'success': false,
+      'message': data is Map
+          ? data['message'] ?? 'Gagal menyimpan pengaturan'
+          : 'Respons pengaturan tidak valid',
+    };
+  }
+
   // 4b. Semua User (Admin only)
   static Future<List<dynamic>> getAllUsers() async {
     try {
@@ -152,12 +359,39 @@ class ApiService {
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        return data is List ? data : [];
+        if (data is List) return data;
+        throw const FormatException('Respons daftar user tidak valid');
       }
-      return [];
+      final data = jsonDecode(response.body);
+      throw Exception(
+        data is Map
+            ? data['message'] ?? 'Gagal memuat daftar user'
+            : 'Gagal memuat daftar user',
+      );
     } catch (e) {
       print('ðŸš¨ ERROR KONEKSI GET ALL USERS: $e');
-      return [];
+      rethrow;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getAdminDashboardSummary() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/dashboard/summary'),
+        headers: headers,
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 && data is Map) {
+        return Map<String, dynamic>.from(data);
+      }
+      throw Exception(
+        data is Map
+            ? data['message'] ?? 'Gagal memuat ringkasan admin'
+            : 'Respons ringkasan admin tidak valid',
+      );
+    } catch (e) {
+      print('ERROR KONEKSI ADMIN DASHBOARD: $e');
+      rethrow;
     }
   }
 
@@ -166,7 +400,6 @@ class ApiService {
     required String email,
     required String password,
     required String role,
-    String? division,
     String? position,
     String? phone,
     String? bio,
@@ -180,8 +413,6 @@ class ApiService {
           'email': email,
           'password': password,
           'role': role,
-          if (division != null && division.trim().isNotEmpty)
-            'division': division,
           if (position != null && position.trim().isNotEmpty)
             'position': position,
           if (phone != null && phone.trim().isNotEmpty) 'phone': phone,
@@ -209,7 +440,6 @@ class ApiService {
     String? email,
     String? password,
     String? role,
-    String? division,
     String? position,
     String? phone,
     String? bio,
@@ -221,7 +451,6 @@ class ApiService {
       if (password != null && password.trim().isNotEmpty)
         body['password'] = password;
       if (role != null && role.trim().isNotEmpty) body['role'] = role;
-      if (division != null) body['division'] = division;
       if (position != null) body['position'] = position;
       if (phone != null) body['phone'] = phone;
       if (bio != null) body['bio'] = bio;
@@ -265,6 +494,63 @@ class ApiService {
       };
     } catch (e) {
       print('ðŸš¨ ERROR KONEKSI DELETE USER: $e');
+      return {'success': false, 'message': 'Koneksi error: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> updateTeamMember({
+    required int userId,
+    String? role,
+    String? divisionRole,
+    String? division,
+    String? position,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/team/members/$userId'),
+        headers: headers,
+        body: jsonEncode({
+          if (role != null) 'role': role,
+          if (divisionRole != null) 'division_role': divisionRole,
+          if (division != null) 'division': division,
+          if (position != null) 'position': position,
+        }),
+      );
+
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return {'success': true, 'data': data};
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Gagal memperbarui anggota project',
+      };
+    } catch (e) {
+      print('ERROR UPDATE TEAM MEMBER: $e');
+      return {'success': false, 'message': 'Koneksi error: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> removeTeamMember(int userId) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/team/members/$userId'),
+        headers: headers,
+      );
+
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return {
+          'success': true,
+          'message': data['message'] ?? 'Anggota project berhasil dihapus',
+        };
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Gagal menghapus anggota project',
+      };
+    } catch (e) {
+      print('ERROR REMOVE TEAM MEMBER: $e');
       return {'success': false, 'message': 'Koneksi error: $e'};
     }
   }
@@ -343,22 +629,20 @@ class ApiService {
   }
 
   // 5. Dashboard Summary (Mengirim Header X-Project-ID)
-  static Future<Map<String, dynamic>?> getDashboardSummary() async {
-    try {
-      print('=== FETCH DASHBOARD SUMMARY (Project: $activeProjectId) ===');
-      final response = await http.get(
-        Uri.parse('$baseUrl/dashboard/summary'),
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
-      }
-      return null;
-    } catch (e) {
-      print('ðŸš¨ ERROR KONEKSI DASHBOARD: $e');
-      return null;
+  static Future<Map<String, dynamic>> getDashboardSummary() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/dashboard/summary'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is Map) {
+      return Map<String, dynamic>.from(data);
     }
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat ringkasan project'
+          : 'Respons ringkasan project tidak valid',
+    );
   }
 
   // 6. Tasks (Filter berdasarkan X-Project-ID)
@@ -368,32 +652,31 @@ class ApiService {
     String? approvalStatus,
     String? search,
   }) async {
-    try {
-      print('=== FETCH TASKS (Project: $activeProjectId) ===');
-      final queryParams = <String, String>{};
-      if ((division ?? '').trim().isNotEmpty)
-        queryParams['division'] = division!;
-      if ((status ?? '').trim().isNotEmpty) queryParams['status'] = status!;
-      if ((approvalStatus ?? '').trim().isNotEmpty) {
-        queryParams['approval_status'] = approvalStatus!;
-      }
-      if ((search ?? '').trim().isNotEmpty)
-        queryParams['search'] = search!.trim();
-
-      final response = await http.get(
-        Uri.parse('$baseUrl/tasks').replace(queryParameters: queryParams),
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data is List ? data : [];
-      }
-      return [];
-    } catch (e) {
-      print('ðŸš¨ ERROR KONEKSI TASKS: $e');
-      return [];
+    final queryParams = <String, String>{};
+    if ((division ?? '').trim().isNotEmpty) {
+      queryParams['division'] = division!;
     }
+    if ((status ?? '').trim().isNotEmpty) {
+      queryParams['status'] = status!;
+    }
+    if ((approvalStatus ?? '').trim().isNotEmpty) {
+      queryParams['approval_status'] = approvalStatus!;
+    }
+    if ((search ?? '').trim().isNotEmpty) {
+      queryParams['search'] = search!.trim();
+    }
+
+    final response = await http.get(
+      Uri.parse('$baseUrl/tasks').replace(queryParameters: queryParams),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat task'
+          : 'Respons task tidak valid',
+    );
   }
 
   static Future<Map<String, dynamic>> approveTask(
@@ -421,6 +704,29 @@ class ApiService {
     }
   }
 
+  static Future<Map<String, dynamic>> updateTaskStatus(
+    int taskId,
+    String status,
+  ) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/tasks/$taskId'),
+        headers: headers,
+        body: jsonEncode({'status': status}),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return {'success': true, 'data': data};
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Gagal memperbarui status task',
+      };
+    } catch (error) {
+      return {'success': false, 'message': 'Koneksi error: $error'};
+    }
+  }
+
   // 7. Assets (Filter berdasarkan X-Project-ID)
   static Future<List<dynamic>> getAssets({
     String? division,
@@ -428,32 +734,31 @@ class ApiService {
     String? approvalStatus,
     String? search,
   }) async {
-    try {
-      print('=== FETCH ASSETS (Project: $activeProjectId) ===');
-      final queryParams = <String, String>{};
-      if ((division ?? '').trim().isNotEmpty)
-        queryParams['division'] = division!;
-      if ((status ?? '').trim().isNotEmpty) queryParams['status'] = status!;
-      if ((approvalStatus ?? '').trim().isNotEmpty) {
-        queryParams['approval_status'] = approvalStatus!;
-      }
-      if ((search ?? '').trim().isNotEmpty)
-        queryParams['search'] = search!.trim();
-
-      final response = await http.get(
-        Uri.parse('$baseUrl/assets').replace(queryParameters: queryParams),
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data is List ? data : [];
-      }
-      return [];
-    } catch (e) {
-      print('ðŸš¨ ERROR KONEKSI ASSETS: $e');
-      return [];
+    final queryParams = <String, String>{};
+    if ((division ?? '').trim().isNotEmpty) {
+      queryParams['division'] = division!;
     }
+    if ((status ?? '').trim().isNotEmpty) {
+      queryParams['status'] = status!;
+    }
+    if ((approvalStatus ?? '').trim().isNotEmpty) {
+      queryParams['approval_status'] = approvalStatus!;
+    }
+    if ((search ?? '').trim().isNotEmpty) {
+      queryParams['search'] = search!.trim();
+    }
+
+    final response = await http.get(
+      Uri.parse('$baseUrl/assets').replace(queryParameters: queryParams),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat asset'
+          : 'Respons asset tidak valid',
+    );
   }
 
   static Future<Map<String, dynamic>> approveAsset(
@@ -487,55 +792,79 @@ class ApiService {
     String? role,
     String? search,
   }) async {
-    try {
-      print('=== FETCH TEAM MEMBERS (Project: $activeProjectId) ===');
-      final queryParams = <String, String>{};
-      if ((division ?? '').trim().isNotEmpty)
-        queryParams['division'] = division!;
-      if ((role ?? '').trim().isNotEmpty) queryParams['role'] = role!;
-      if ((search ?? '').trim().isNotEmpty)
-        queryParams['search'] = search!.trim();
-
-      final response = await http.get(
-        Uri.parse('$baseUrl/team/members')
-            .replace(queryParameters: queryParams),
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data is List ? data : [];
-      }
-      return [];
-    } catch (e) {
-      print('ðŸš¨ ERROR KONEKSI TEAM MEMBERS: $e');
-      return [];
+    final queryParams = <String, String>{};
+    if ((division ?? '').trim().isNotEmpty) {
+      queryParams['division'] = division!;
     }
+    if ((role ?? '').trim().isNotEmpty) {
+      queryParams['role'] = role!;
+    }
+    if ((search ?? '').trim().isNotEmpty) {
+      queryParams['search'] = search!.trim();
+    }
+
+    final response = await http.get(
+      Uri.parse('$baseUrl/team/members').replace(queryParameters: queryParams),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat anggota tim'
+          : 'Respons anggota tim tidak valid',
+    );
+  }
+
+  static Future<List<dynamic>> getTeamJoinRequests() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/team/join-requests'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat permintaan anggota'
+          : 'Respons permintaan anggota tidak valid',
+    );
+  }
+
+  static Future<Map<String, dynamic>> reviewTeamJoinRequest(
+    int requestId,
+    String decision, {
+    int? divisionId,
+  }) async {
+    final response = await http.patch(
+      Uri.parse('$baseUrl/team/join-requests/$requestId'),
+      headers: headers,
+      body: jsonEncode({
+        'decision': decision,
+        if (divisionId != null) 'division_id': divisionId,
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) return {'success': true, 'data': data};
+    return {
+      'success': false,
+      'message': data['message'] ?? 'Gagal meninjau permintaan',
+    };
   }
 
   static Future<Map<String, dynamic>> getTeamDetails() async {
-    try {
-      final response = await http.get(
-        Uri.parse('$baseUrl/team'),
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data is Map<String, dynamic>) return data;
-        if (data is Map) return Map<String, dynamic>.from(data);
-        return {};
-      }
-
-      final data = jsonDecode(response.body);
-      return {
-        'success': false,
-        'message': data['message'] ?? 'Gagal mengambil detail project',
-      };
-    } catch (e) {
-      print('ðŸš¨ ERROR KONEKSI GET TEAM DETAILS: $e');
-      return {'success': false, 'message': 'Koneksi error: $e'};
+    final response = await http.get(
+      Uri.parse('$baseUrl/team'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is Map) {
+      return Map<String, dynamic>.from(data);
     }
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal mengambil detail project'
+          : 'Respons detail project tidak valid',
+    );
   }
 
   static Future<Map<String, dynamic>> updateTeam({
@@ -604,7 +933,6 @@ class ApiService {
     String? status,
     String? deadlineDate,
     int? assigneeId,
-    String? approvalStatus,
   }) async {
     try {
       final body = <String, dynamic>{
@@ -614,8 +942,6 @@ class ApiService {
         if ((deadlineDate ?? '').trim().isNotEmpty)
           'deadline_date': deadlineDate!.trim(),
         if (assigneeId != null) 'assignee_id': assigneeId,
-        if ((approvalStatus ?? '').trim().isNotEmpty)
-          'approval_status': approvalStatus!.trim(),
       };
 
       final response = await http.post(
@@ -644,21 +970,17 @@ class ApiService {
       return [];
     }
 
-    try {
-      print('=== FETCH USER TEAMS ===');
-      final response = await http.get(
-        Uri.parse('$baseUrl/user/teams'),
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data is List ? data : [];
-      }
-    } catch (e) {
-      print('ðŸš¨ ERROR KONEKSI GET USER TEAMS: $e');
-    }
-    return [];
+    final response = await http.get(
+      Uri.parse('$baseUrl/user/teams'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat daftar project'
+          : 'Respons daftar project tidak valid',
+    );
   }
 
   // 10. Buat Project / Tim Baru
@@ -675,7 +997,7 @@ class ApiService {
     String? location,
     String? objective,
     String? scope,
-    List<String>? roles,
+    List<String>? divisions,
   }) async {
     try {
       final response = await http.post(
@@ -699,7 +1021,7 @@ class ApiService {
           if (objective != null && objective.trim().isNotEmpty)
             'objective': objective,
           if (scope != null && scope.trim().isNotEmpty) 'scope': scope,
-          if (roles != null) 'roles': roles,
+          if (divisions != null) 'divisions': divisions,
         }),
       );
       final data = jsonDecode(response.body);
@@ -725,10 +1047,11 @@ class ApiService {
         body: jsonEncode({'team_code': teamCode}),
       );
       final data = jsonDecode(response.body);
-      if (response.statusCode == 200) {
+      if (response.statusCode == 200 || response.statusCode == 202) {
         return {
           'success': true,
           'message': data['message'] ?? 'Berhasil bergabung ke project!',
+          'status': data['status'] ?? 'approved',
         };
       }
       return {

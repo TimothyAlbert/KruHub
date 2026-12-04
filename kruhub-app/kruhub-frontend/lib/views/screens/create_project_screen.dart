@@ -21,9 +21,9 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   final _objectiveController = TextEditingController();
   final _scopeController = TextEditingController();
   final _descriptionController = TextEditingController();
-  final _roleController = TextEditingController();
+  final _divisionController = TextEditingController();
 
-  final List<String> _roles = ['Owner', 'Project Lead', 'Division Lead', 'Member'];
+  final List<String> _divisions = ['General'];
   bool _isLoading = false;
 
   @override
@@ -33,20 +33,21 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     _projectTypeController.text = 'Product';
   }
 
-  void _addRole() {
-    final roleText = _roleController.text.trim();
-    if (roleText.isNotEmpty && !_roles.contains(roleText)) {
+  void _addDivision() {
+    final division = _divisionController.text.trim();
+    if (division.isNotEmpty &&
+        !_divisions.any((item) => item.toLowerCase() == division.toLowerCase())) {
       setState(() {
-        _roles.add(roleText);
-        _roleController.clear();
+        _divisions.add(division);
+        _divisionController.clear();
       });
     }
   }
 
-  void _removeRole(String role) {
-    if (_roles.length > 1) {
+  void _removeDivision(String division) {
+    if (_divisions.length > 1) {
       setState(() {
-        _roles.remove(role);
+        _divisions.remove(division);
       });
     }
   }
@@ -82,7 +83,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
       location: _locationController.text.trim(),
       objective: _objectiveController.text.trim(),
       scope: _scopeController.text.trim(),
-      roles: _roles,
+      divisions: _divisions,
     );
 
     if (mounted) {
@@ -175,15 +176,18 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                 _buildTextField(_descriptionController, 'Jelaskan detail, timing, dan kebutuhan tim...', maxLines: 4),
                 const SizedBox(height: 20),
 
-                _buildLabel('Role & Divisi Dalam Project'),
+                _buildLabel('Divisi Project'),
                 Row(
                   children: [
                     Expanded(
-                      child: _buildTextField(_roleController, 'Tambah role atau divisi...'),
+                      child: _buildTextField(
+                        _divisionController,
+                        'Tambah divisi...',
+                      ),
                     ),
                     const SizedBox(width: 8),
                     ElevatedButton(
-                      onPressed: _addRole,
+                      onPressed: _addDivision,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF2C2C2E),
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -198,12 +202,12 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: _roles.map((role) {
+                  children: _divisions.map((division) {
                     return Chip(
                       backgroundColor: const Color(0xFF1C1C1E),
-                      label: Text(role, style: const TextStyle(color: Colors.white)),
+                      label: Text(division, style: const TextStyle(color: Colors.white)),
                       deleteIcon: const Icon(Icons.close, size: 16, color: Colors.grey),
-                      onDeleted: () => _removeRole(role),
+                      onDeleted: () => _removeDivision(division),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     );
                   }).toList(),

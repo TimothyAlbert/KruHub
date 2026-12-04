@@ -2,13 +2,47 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Notifications\KruhubNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class NotificationController extends Controller
 {
+    public function index(Request $request)
+    {
+        return response()->json($request->user()->notifications()
+            ->latest()
+            ->limit(50)
+            ->get()
+            ->map(fn ($notification) => [
+                'id' => $notification->id,
+                'title' => $notification->data['title'] ?? 'KruHub',
+                'body' => $notification->data['body'] ?? '',
+                'type' => $notification->data['type'] ?? 'general',
+                'data' => $notification->data['data'] ?? [],
+                'read_at' => $notification->read_at,
+                'created_at' => $notification->created_at,
+            ]));
+    }
+
+    public function markRead(Request $request, string $notificationId)
+    {
+        $notification = $request->user()->notifications()->findOrFail($notificationId);
+        $notification->markAsRead();
+
+        return response()->json(['message' => 'Notifikasi ditandai sudah dibaca.']);
+    }
+
+    public function markAllRead(Request $request)
+    {
+        $request->user()->unreadNotifications()->update(['read_at' => now()]);
+
+        return response()->json(['message' => 'Semua notifikasi ditandai sudah dibaca.']);
+    }
+
     public function send(Request $request)
     {
         $validated = $request->validate([
@@ -20,13 +54,6 @@ class NotificationController extends Controller
             'type' => ['nullable', 'string', 'max:100'],
             'data' => ['nullable', 'array'],
         ]);
-
-        $serverKey = config('services.fcm.server_key');
-        if (empty($serverKey)) {
-            return response()->json([
-                'message' => 'FCM server key belum dikonfigurasi. Isi FCM_SERVER_KEY di file .env Anda.',
-            ], 500);
-        }
 
         $userIds = [];
         if (!empty($validated['user_id'])) {
@@ -43,18 +70,45 @@ class NotificationController extends Controller
             $userIds[] = (int) $request->user()->id;
         }
 
-        $deviceTokens = UserDeviceToken::whereIn('user_id', array_unique($userIds))
+        $userIds = array_values(array_unique($userIds));
+        if (strtolower((string) $request->user()->role) !== 'admin' &&
+            array_diff($userIds, [(int) $request->user()->id])) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki izin mengirim notifikasi ke akun lain.',
+            ], 403);
+        }
+
+        $recipients = User::whereIn('id', $userIds)->get();
+        $recipients->each(function (User $user) use ($validated) {
+            $user->notify(new KruhubNotification(
+                $validated['title'],
+                $validated['body'],
+                $validated['type'] ?? 'general',
+                $validated['data'] ?? [],
+            ));
+        });
+
+        $pushRecipientIds = $recipients
+            ->filter(fn (User $user) => ($user->preferences['notifications_enabled'] ?? true) === true)
+            ->pluck('id')
+            ->all();
+
+        $deviceTokens = UserDeviceToken::whereIn('user_id', $pushRecipientIds)
             ->pluck('device_token')
             ->filter(fn ($token) => !empty($token))
             ->unique()
             ->values()
             ->all();
 
-        if (empty($deviceTokens)) {
+        $serverKey = config('services.fcm.server_key');
+        if (empty($deviceTokens) || empty($serverKey)) {
             return response()->json([
-                'message' => 'Tidak ada device token aktif untuk user target.',
-                'recipients' => 0,
-            ], 404);
+                'message' => empty($deviceTokens)
+                    ? 'Notifikasi tersimpan di inbox; tidak ada device token aktif untuk push.'
+                    : 'Notifikasi tersimpan di inbox; FCM_SERVER_KEY belum dikonfigurasi.',
+                'recipients' => count($userIds),
+                'push_sent' => false,
+            ]);
         }
 
         $payload = [
@@ -99,6 +153,7 @@ class NotificationController extends Controller
         return response()->json([
             'message' => 'Notifikasi berhasil dikirim.',
             'recipients' => count($deviceTokens),
+            'push_sent' => true,
             'response' => $result,
         ]);
     }

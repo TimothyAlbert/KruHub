@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Team;
+use App\Models\TeamJoinRequest;
 use App\Models\User;
+use App\Models\PlatformSetting;
+use App\Notifications\KruhubNotification;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class TeamController extends Controller
@@ -25,7 +28,7 @@ class TeamController extends Controller
         }
 
         $user = $request->user();
-        if (!$team->members()->where('users.id', $user->id)->exists()) {
+        if (!$team->canAccessProject($user)) {
             return response()->json(['message' => 'Anda tidak memiliki akses ke project ini.'], 403);
         }
 
@@ -77,8 +80,7 @@ class TeamController extends Controller
 
     public function store(Request $request)
     {
-        try {
-            $request->validate([
+        $validated = $request->validate([
                 'name' => 'required|string|max:255',
                 'team_code' => 'nullable|string|max:50|unique:teams,team_code',
                 'description' => 'nullable|string',
@@ -91,108 +93,209 @@ class TeamController extends Controller
                 'location' => 'nullable|string|max:255',
                 'objective' => 'nullable|string',
                 'scope' => 'nullable|string',
-            ]);
+                'divisions' => 'nullable|array',
+                'divisions.*' => 'required|string|max:255|distinct',
+        ]);
 
-            $teamCode = $request->team_code ?: Team::generateUniqueTeamCode();
+        $teamCode = $request->team_code ?: Team::generateUniqueTeamCode();
 
+        $team = DB::transaction(function () use ($validated, $request, $teamCode) {
             $team = Team::create([
-                'name' => $request->name,
+                'name' => $validated['name'],
                 'team_code' => $teamCode,
-                'description' => $request->description,
-                'project_type' => $request->project_type,
-                'project_status' => $request->project_status ?? 'Planning',
-                'client_name' => $request->client_name,
-                'budget' => $request->budget,
-                'start_date' => $request->start_date,
-                'end_date' => $request->end_date,
-                'location' => $request->location,
-                'objective' => $request->objective,
-                'scope' => $request->scope,
+                'description' => $validated['description'] ?? null,
+                'project_type' => $validated['project_type'] ?? null,
+                'project_status' => $validated['project_status'] ?? 'Planning',
+                'client_name' => $validated['client_name'] ?? null,
+                'budget' => $validated['budget'] ?? null,
+                'start_date' => $validated['start_date'] ?? null,
+                'end_date' => $validated['end_date'] ?? null,
+                'location' => $validated['location'] ?? null,
+                'objective' => $validated['objective'] ?? null,
+                'scope' => $validated['scope'] ?? null,
                 'owner_id' => $request->user()->id,
             ]);
 
-            $team->members()->attach($request->user()->id, [
-                'role' => 'owner',
-            ]);
+            $team->members()->attach($request->user()->id, ['role' => 'owner']);
+            $divisionNames = $validated['divisions'] ?? [];
+            if ($divisionNames === []) {
+                $divisionNames = ['General'];
+            }
+            foreach ($divisionNames as $divisionName) {
+                $team->divisions()->create([
+                    'name' => trim($divisionName),
+                    'slug' => Str::slug($divisionName),
+                ]);
+            }
 
-            return response()->json([
-                'message' => 'Project berhasil dibuat dan Anda otomatis menjadi Owner!',
-                'data' => $team->load('members', 'owner')
-            ], 201);
-        } catch (\Throwable $e) {
-            Log::error('Error store team: ' . $e->getMessage());
-            return response()->json([
-                'message' => 'Gagal membuat project',
-                'error' => $e->getMessage(),
-            ], 500);
-        }
+            return $team;
+        });
+
+        return response()->json([
+            'message' => 'Project berhasil dibuat dan Anda otomatis menjadi Owner!',
+            'data' => $team->load('members', 'owner', 'divisions')
+        ], 201);
     }
 
     public function userTeams(Request $request)
     {
-        try {
-            $teams = $request->user()->teams()->with('owner')->get();
-            return response()->json($teams);
-        } catch (\Throwable $e) {
-            Log::error('Error fetching user teams: ' . $e->getMessage());
-            return response()->json([]);
-        }
+        return response()->json($request->user()->teams()->with('owner')->get());
     }
 
     public function join(Request $request)
     {
-        try {
-            $request->validate([
-                'team_code' => 'required|string',
-                'division' => 'nullable|string',
-                'division_id' => 'nullable|exists:divisions,id',
-                'role' => 'nullable|string|in:member,project_lead,division_lead',
-            ]);
+        $validated = $request->validate([
+            'team_code' => 'required|string',
+            'division' => 'prohibited',
+            'role' => 'prohibited',
+        ]);
 
-            $team = Team::where('team_code', $request->team_code)->first();
+        $team = Team::where('team_code', $validated['team_code'])->first();
+        if (!$team) {
+            return response()->json(['message' => 'Kode project tidak ditemukan'], 404);
+        }
 
-            if (!$team) {
-                return response()->json(['message' => 'Kode project tidak ditemukan'], 404);
-            }
+        $user = $request->user();
+        if ($team->members()->where('users.id', $user->id)->exists()) {
+            return response()->json(['message' => 'Anda sudah bergabung di project ini'], 409);
+        }
 
-            if ($team->members()->where('user_id', $request->user()->id)->exists()) {
-                return response()->json(['message' => 'Anda sudah bergabung di project ini'], 400);
-            }
+        $existingRequest = TeamJoinRequest::where('team_id', $team->id)
+            ->where('user_id', $user->id)
+            ->where('status', 'pending')
+            ->first();
+        if ($existingRequest) {
+            return response()->json([
+                'message' => 'Permintaan bergabung Anda sedang menunggu persetujuan.',
+                'status' => 'pending',
+            ], 202);
+        }
 
-            $divisionId = $request->filled('division_id')
-                ? $request->division_id
-                : (function () use ($request) {
-                    if (!filled($request->division)) {
-                        return null;
-                    }
-
-                    $division = \App\Models\Division::firstOrCreate([
-                        'team_id' => $team->id,
-                        'name' => trim($request->division),
-                    ], [
-                        'team_id' => $team->id,
-                        'slug' => strtolower(str_replace(' ', '-', trim($request->division))),
-                    ]);
-
-                    return $division->id;
-                })();
-
-            $request->user()->teams()->attach($team->id, [
-                'role' => $request->role ?? 'member',
-                'division_id' => $divisionId,
-            ]);
+        if (!PlatformSetting::valueFor('require_join_approval', true)) {
+            DB::transaction(function () use ($team, $user) {
+                $divisionId = $team->divisions()->orderBy('id')->value('id')
+                    ?? $this->divisionIdFor($team, null);
+                $user->teams()->attach($team->id, [
+                    'role' => 'member',
+                    'division_role' => 'member',
+                    'division_id' => $divisionId,
+                ]);
+            });
 
             return response()->json([
                 'message' => 'Berhasil bergabung ke project!',
+                'status' => 'approved',
                 'data' => $team,
-            ], 200);
-        } catch (\Throwable $e) {
-            Log::error('Error join team: ' . $e->getMessage());
-            return response()->json([
-                'message' => 'Gagal bergabung ke project',
-                'error' => $e->getMessage(),
-            ], 500);
+            ]);
         }
+
+        $joinRequest = TeamJoinRequest::create([
+            'team_id' => $team->id,
+            'user_id' => $user->id,
+            'requested_division' => null,
+        ]);
+
+        $team->members()
+            ->wherePivotIn('role', ['owner', 'project_lead'])
+            ->get()
+            ->each(fn (User $manager) => $manager->notify(new KruhubNotification(
+                'Permintaan bergabung',
+                "{$user->name} meminta bergabung ke {$team->name}.",
+                'team_join_request',
+                ['team_id' => $team->id, 'request_id' => $joinRequest->id],
+            )));
+
+        return response()->json([
+            'message' => 'Permintaan bergabung berhasil dikirim dan menunggu persetujuan.',
+            'status' => 'pending',
+            'data' => $joinRequest,
+        ], 202);
+    }
+
+    public function joinRequests(Request $request)
+    {
+        $team = $this->activeTeam($request);
+        if (!$team->canManageMembers($request->user())) {
+            return response()->json(['message' => 'Anda tidak memiliki izin melihat permintaan bergabung.'], 403);
+        }
+
+        return response()->json($team->joinRequests()
+            ->where('status', 'pending')
+            ->with('user:id,name,email,position')
+            ->latest()
+            ->get());
+    }
+
+    public function reviewJoinRequest(Request $request, int $requestId)
+    {
+        $team = $this->activeTeam($request);
+        if (!$team->canManageMembers($request->user())) {
+            return response()->json(['message' => 'Anda tidak memiliki izin meninjau permintaan bergabung.'], 403);
+        }
+
+        $validated = $request->validate([
+            'decision' => 'required|in:approved,rejected',
+            'division_id' => 'required_if:decision,approved|nullable|integer|exists:divisions,id',
+        ]);
+        if ($validated['decision'] === 'approved' &&
+            !$team->divisions()->whereKey($validated['division_id'])->exists()) {
+            return response()->json(['message' => 'Pilih divisi dari project ini sebelum menyetujui anggota.'], 422);
+        }
+
+        $joinRequest = $team->joinRequests()->whereKey($requestId)->firstOrFail();
+        if ($joinRequest->status !== 'pending') {
+            return response()->json(['message' => 'Permintaan ini sudah ditinjau.'], 409);
+        }
+
+        DB::transaction(function () use ($joinRequest, $team, $request, $validated) {
+            $joinRequest->update([
+                'status' => $validated['decision'],
+                'reviewed_by' => $request->user()->id,
+                'reviewed_at' => now(),
+            ]);
+
+            if ($validated['decision'] === 'approved' &&
+                !$team->members()->where('users.id', $joinRequest->user_id)->exists()) {
+                $joinRequest->user->teams()->attach($team->id, [
+                    'role' => 'member',
+                    'division_role' => 'member',
+                    'division_id' => $validated['division_id'],
+                ]);
+            }
+
+            $joinRequest->user->notify(new KruhubNotification(
+                $validated['decision'] === 'approved' ? 'Permintaan disetujui' : 'Permintaan ditolak',
+                $validated['decision'] === 'approved'
+                    ? "Permintaan Anda untuk bergabung ke {$team->name} disetujui."
+                    : "Permintaan Anda untuk bergabung ke {$team->name} ditolak.",
+                'team_join_review',
+                ['team_id' => $team->id, 'status' => $validated['decision']],
+            ));
+        });
+
+        return response()->json([
+            'message' => $validated['decision'] === 'approved'
+                ? 'Permintaan bergabung disetujui.'
+                : 'Permintaan bergabung ditolak.',
+        ]);
+    }
+
+    private function activeTeam(Request $request): Team
+    {
+        $teamId = $request->header('X-Project-ID') ?? $request->query('team_id');
+        return Team::findOrFail($teamId);
+    }
+
+    private function divisionIdFor(Team $team, ?string $divisionName): int
+    {
+        $divisionName = blank($divisionName) ? 'General' : trim($divisionName);
+
+        $division = $team->divisions()->firstOrCreate(
+            ['name' => $divisionName],
+            ['slug' => Str::slug($divisionName)],
+        );
+
+        return $division->id;
     }
 
     public function members(Request $request)
@@ -206,10 +309,13 @@ class TeamController extends Controller
         $team = Team::with('members')->find($teamId);
 
         if (!$team) {
-            return response()->json([]);
+            return response()->json(['message' => 'Project tidak ditemukan.'], 404);
         }
 
         $currentUser = $request->user();
+        if (!$team->canAccessProject($currentUser)) {
+            return response()->json(['message' => 'Anda tidak memiliki akses ke project ini.'], 403);
+        }
         $members = $team->members;
 
         if ($request->filled('division')) {
@@ -222,7 +328,18 @@ class TeamController extends Controller
 
         if ($request->filled('role')) {
             $members = $members->filter(function (User $user) use ($request) {
-                return strtolower((string) ($user->pivot?->role ?? 'member')) === strtolower(trim((string) $request->role));
+                $role = strtolower(trim((string) $request->role));
+                if ($role === 'division_lead' || $role === 'division_member') {
+                    $divisionRole = $role === 'division_member' ? 'member' : $role;
+                    return ($user->pivot?->division_role ?? null) === $divisionRole;
+                }
+
+                if ($role === 'member') {
+                    return ($user->pivot?->role ?? null) === 'member'
+                        && ($user->pivot?->division_role ?? null) === 'member';
+                }
+
+                return strtolower((string) ($user->pivot?->role ?? 'member')) === $role;
             })->values();
         }
 
@@ -245,6 +362,7 @@ class TeamController extends Controller
                 'division' => $pivotDivision?->name ?? 'General',
                 'division_id' => $user->pivot?->division_id,
                 'role' => $user->pivot->role ?? 'member',
+                'division_role' => $user->pivot->division_role,
                 'position' => $user->position,
                 'phone' => $user->phone,
                 'can_manage_members' => $team->canManageMembers($user),
@@ -266,46 +384,125 @@ class TeamController extends Controller
         }
 
         $validated = $request->validate([
-            'role' => 'sometimes|in:owner,project_lead,division_lead,member',
+            'role' => 'sometimes|in:owner,project_lead,member',
+            'division_role' => 'sometimes|in:member,division_lead',
             'division' => 'sometimes|string|max:255',
             'division_id' => 'sometimes|nullable|exists:divisions,id',
             'position' => 'sometimes|string|max:255',
         ]);
 
+        if (!$team->canManageMembers($currentUser) &&
+            (array_key_exists('role', $validated) ||
+                array_key_exists('division_role', $validated) ||
+                array_key_exists('division', $validated) ||
+                array_key_exists('division_id', $validated))) {
+            return response()->json([
+                'message' => 'Kepala divisi hanya dapat memperbarui posisi anggota divisinya.',
+            ], 403);
+        }
+
+        if (array_key_exists('role', $validated) &&
+            (($team->isOwner($member) && $validated['role'] !== 'owner') ||
+                ($validated['role'] === 'owner' &&
+                    (!$team->isOwner($currentUser) || (int) $member->id !== (int) $currentUser->id)))) {
+            return response()->json([
+                'message' => 'Role owner hanya dapat dipertahankan oleh owner project dan tidak dapat dipindahkan dari endpoint ini.',
+            ], 403);
+        }
+
         $actorDivisionId = $team->members()->where('users.id', $currentUser->id)->first()?->pivot?->division_id;
         if (!$team->canManageMembers($currentUser) && $actorDivisionId !== null) {
             $targetDivisionId = $member->pivot?->division_id;
             if ($actorDivisionId !== $targetDivisionId) {
-                return response()->json(['message' => 'Lead divisi hanya dapat mengelola anggota divisinya sendiri.'], 403);
+                return response()->json(['message' => 'Kepala divisi hanya dapat mengelola anggota divisinya sendiri.'], 403);
             }
         }
 
-        $member->pivot->role = $validated['role'] ?? $member->pivot->role;
-        $member->position = $validated['position'] ?? $member->position;
-        $member->save();
-
-        $pivotDivisionId = $validated['division_id'] ?? $member->pivot->division_id ?? null;
+        $projectRole = $validated['role'] ?? $member->pivot->role;
+        $divisionRole = $validated['division_role'] ?? $member->pivot->division_role;
+        $pivotDivisionId = array_key_exists('division_id', $validated)
+            ? $validated['division_id']
+            : $member->pivot->division_id;
 
         if (array_key_exists('division', $validated) && !blank($validated['division'])) {
-            $division = \App\Models\Division::firstOrCreate([
-                'team_id' => $team->id,
-                'name' => trim((string) $validated['division']),
-            ], [
-                'team_id' => $team->id,
-                'slug' => strtolower(str_replace(' ', '-', trim((string) $validated['division']))),
-            ]);
+            $division = $team->divisions()->firstOrCreate(
+                ['name' => trim((string) $validated['division'])],
+                ['slug' => Str::slug((string) $validated['division'])],
+            );
             $pivotDivisionId = $division->id;
         }
 
-        $team->members()->updateExistingPivot($member->id, [
-            'role' => $member->pivot->role,
-            'division_id' => $pivotDivisionId,
-        ]);
+        if (in_array($projectRole, ['owner', 'project_lead'], true)) {
+            if (array_key_exists('division_role', $validated) &&
+                $validated['division_role'] !== null) {
+                return response()->json([
+                    'message' => 'Owner dan project lead tidak memiliki role divisi.',
+                ], 422);
+            }
+            $divisionRole = null;
+        } else {
+            if ($pivotDivisionId === null) {
+                return response()->json([
+                    'message' => 'Tetapkan anggota ke satu divisi sebelum menentukan role divisinya.',
+                ], 422);
+            }
 
-        return response()->json([
-            'message' => 'Anggota project berhasil diperbarui.',
-            'data' => $member,
-        ]);
+            if ($divisionRole === null) {
+                $divisionRole = 'member';
+            }
+        }
+
+        if ($pivotDivisionId !== null &&
+            !$team->divisions()->whereKey($pivotDivisionId)->exists()) {
+            return response()->json([
+                'message' => 'Divisi harus berasal dari project yang sama.',
+            ], 422);
+        }
+
+        return DB::transaction(function () use (
+            $team,
+            $member,
+            $projectRole,
+            $divisionRole,
+            $pivotDivisionId,
+            $validated
+        ) {
+            if ($divisionRole === 'division_lead') {
+                $division = $team->divisions()
+                    ->whereKey($pivotDivisionId)
+                    ->lockForUpdate()
+                    ->first();
+
+                $existingLead = DB::table('team_user')
+                    ->where('team_id', $team->id)
+                    ->where('division_id', $pivotDivisionId)
+                    ->where('division_role', 'division_lead')
+                    ->where('user_id', '!=', $member->id)
+                    ->exists();
+
+                if (!$division || $existingLead) {
+                    return response()->json([
+                        'message' => 'Divisi ini sudah memiliki kepala divisi.',
+                    ], 409);
+                }
+            }
+
+            if (array_key_exists('position', $validated)) {
+                $member->position = $validated['position'];
+                $member->save();
+            }
+
+            $team->members()->updateExistingPivot($member->id, [
+                'role' => $projectRole,
+                'division_role' => $divisionRole,
+                'division_id' => $pivotDivisionId,
+            ]);
+
+            return response()->json([
+                'message' => 'Anggota project berhasil diperbarui.',
+                'data' => $member,
+            ]);
+        });
     }
 
     public function removeMember(Request $request, $userId)

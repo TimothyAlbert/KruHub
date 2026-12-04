@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Task;
 use App\Models\Team;
+use App\Models\User;
+use App\Notifications\KruhubNotification;
 use Illuminate\Http\Request;
 
 class TaskController extends Controller
@@ -17,7 +19,18 @@ class TaskController extends Controller
         }
 
         $team = Team::findOrFail($teamId);
+        $user = $request->user();
+        $this->authorizeProjectAccess($team, $user);
         $query = Task::with(['creator', 'assignee', 'approver'])->where('team_id', $teamId);
+
+        if (!$this->canManageProject($team, $user)) {
+            $userDivision = $team->getUserDivision($user);
+            $visibleDivisions = array_values(array_unique(array_filter([
+                $userDivision,
+                'General',
+            ])));
+            $query->whereIn('division', $visibleDivisions);
+        }
 
         if ($request->filled('division')) {
             $query->where('division', $request->division);
@@ -44,16 +57,7 @@ class TaskController extends Controller
             $query->where('assignee_id', $request->assignee_id);
         }
 
-        $tasks = $query->latest()->get();
-        $userDivision = $team->getUserDivision($request->user());
-
-        if (!$team->canManageMembers($request->user()) && $userDivision) {
-            $tasks = $tasks->filter(function (Task $task) use ($userDivision) {
-                return $task->division === $userDivision || $task->division === 'General';
-            })->values();
-        }
-
-        return response()->json($tasks);
+        return response()->json($query->latest()->get());
     }
 
     public function store(Request $request)
@@ -66,10 +70,11 @@ class TaskController extends Controller
         }
 
         $team = Team::findOrFail($teamId);
+        $this->authorizeProjectAccess($team, $user);
         $division = trim((string) ($request->division ?? $team->getUserDivision($user) ?? 'General'));
         $division = $division !== '' ? $division : 'General';
 
-        if (!$team->canManageMembers($user) && !$team->canManageDivision($user, $division)) {
+        if (!$this->canManageProject($team, $user) && !$team->canManageDivision($user, $division)) {
             return response()->json(['message' => 'Anda tidak memiliki izin menambahkan task di divisi ini.'], 403);
         }
 
@@ -81,7 +86,7 @@ class TaskController extends Controller
             'status' => 'nullable|in:In Progress,Review,Blocked,Completed',
             'deadline_date' => 'nullable|date',
             'assignee_id' => 'nullable|exists:users,id',
-            'approval_status' => 'nullable|in:Pending,Approved,Rejected',
+            'approval_status' => 'prohibited',
         ]);
 
         if (!empty($validated['assignee_id'])) {
@@ -92,7 +97,7 @@ class TaskController extends Controller
             }
 
             $assigneeDivision = $team->getUserDivision($assignee);
-            if (!$team->canManageMembers($user) && $assigneeDivision !== $division) {
+            if (!$this->canManageProject($team, $user) && $assigneeDivision !== $division) {
                 return response()->json(['message' => 'Lead divisi hanya bisa mengassign anggota divisinya sendiri.'], 403);
             }
         }
@@ -105,9 +110,18 @@ class TaskController extends Controller
             'deadline_date' => $validated['deadline_date'] ?? null,
             'created_by' => $user->id,
             'assignee_id' => $validated['assignee_id'] ?? null,
-            'approval_status' => $validated['approval_status'] ?? 'Pending',
+            'approval_status' => 'Pending',
             'approved_by' => null,
         ]);
+
+        if ($task->assignee && (int) $task->assignee->id !== (int) $user->id) {
+            $task->assignee->notify(new KruhubNotification(
+                'Task baru ditugaskan',
+                "Anda ditugaskan pada task {$task->title}.",
+                'task_assigned',
+                ['team_id' => $team->id, 'task_id' => $task->id],
+            ));
+        }
 
         return response()->json([
             'message' => 'Tugas berhasil dibuat.',
@@ -119,10 +133,12 @@ class TaskController extends Controller
     {
         $teamId = $request->header('X-Project-ID');
         $team = Team::findOrFail($teamId);
+        $this->authorizeProjectAccess($team, $request->user());
         $task = Task::where('team_id', $teamId)->with(['creator', 'assignee', 'approver'])->findOrFail($id);
         $userDivision = $team->getUserDivision($request->user());
 
-        if (!$team->canManageMembers($request->user()) && $userDivision && $task->division !== $userDivision) {
+        if (!$this->canManageProject($team, $request->user()) &&
+            $task->division !== $userDivision && $task->division !== 'General') {
             return response()->json(['message' => 'Anda tidak memiliki akses ke task ini.'], 403);
         }
 
@@ -133,11 +149,16 @@ class TaskController extends Controller
     {
         $teamId = $request->header('X-Project-ID');
         $team = Team::findOrFail($teamId);
+        $this->authorizeProjectAccess($team, $request->user());
         $task = Task::where('team_id', $teamId)->findOrFail($id);
         $user = $request->user();
         $userDivision = $team->getUserDivision($user);
+        $isProjectManager = $this->canManageProject($team, $user);
+        $isDivisionLead = $team->isDivisionLead($user, $task->division);
+        $isAssignee = (int) $task->assignee_id === (int) $user->id;
 
-        if (!$team->canManageMembers($user) && $userDivision && $task->division !== $userDivision) {
+        if (!$isProjectManager && !$isDivisionLead && !$isAssignee &&
+            $task->division !== $userDivision && $task->division !== 'General') {
             return response()->json(['message' => 'Anda tidak memiliki izin mengubah task ini.'], 403);
         }
 
@@ -150,6 +171,19 @@ class TaskController extends Controller
             'approval_status' => 'nullable|in:Pending,Approved,Rejected',
         ]);
 
+        if (!$isProjectManager && array_key_exists('division', $validated)) {
+            return response()->json(['message' => 'Hanya owner atau project lead yang dapat memindahkan task antar divisi.'], 403);
+        }
+
+        if (!$isProjectManager && !$isDivisionLead) {
+            if (!$isAssignee) {
+                return response()->json(['message' => 'Hanya penanggung jawab task yang dapat memperbarui statusnya.'], 403);
+            }
+            if (array_diff(array_keys($validated), ['status'])) {
+                return response()->json(['message' => 'Penanggung jawab hanya dapat memperbarui status task.'], 403);
+            }
+        }
+
         if (array_key_exists('assignee_id', $validated) && !empty($validated['assignee_id'])) {
             $assignee = $team->members()->where('users.id', $validated['assignee_id'])->first();
             if (!$assignee) {
@@ -157,12 +191,13 @@ class TaskController extends Controller
             }
 
             $targetDivision = $validated['division'] ?? $task->division;
-            if (!$team->canManageMembers($user) && $team->getUserDivision($assignee) !== $targetDivision) {
+            if (!$isProjectManager && $team->getUserDivision($assignee) !== $targetDivision) {
                 return response()->json(['message' => 'Lead divisi hanya dapat mengassign anggota divisinya sendiri.'], 403);
             }
         }
 
-        if (array_key_exists('approval_status', $validated) && !$team->canManageMembers($user) && !$team->isDivisionLead($user, $task->division)) {
+        if (array_key_exists('approval_status', $validated) &&
+            !$isProjectManager && !$isDivisionLead) {
             return response()->json(['message' => 'Hanya project owner atau lead divisi yang boleh menyetujui task.'], 403);
         }
 
@@ -182,10 +217,12 @@ class TaskController extends Controller
     {
         $teamId = $request->header('X-Project-ID');
         $team = Team::findOrFail($teamId);
+        $this->authorizeProjectAccess($team, $request->user());
         $task = Task::where('team_id', $teamId)->findOrFail($id);
-        $userDivision = $team->getUserDivision($request->user());
+        $user = $request->user();
 
-        if (!$team->canManageMembers($request->user()) && $userDivision && $task->division !== $userDivision) {
+        if (!$this->canManageProject($team, $user) &&
+            !$team->canManageDivision($user, $task->division)) {
             return response()->json(['message' => 'Anda tidak memiliki izin menghapus task ini.'], 403);
         }
 
@@ -198,10 +235,11 @@ class TaskController extends Controller
     {
         $teamId = $request->header('X-Project-ID');
         $team = Team::findOrFail($teamId);
+        $this->authorizeProjectAccess($team, $request->user());
         $task = Task::where('team_id', $teamId)->findOrFail($id);
         $user = $request->user();
 
-        if (!$team->canManageMembers($user) && !$team->isDivisionLead($user, $task->division)) {
+        if (!$this->canManageProject($team, $user) && !$team->isDivisionLead($user, $task->division)) {
             return response()->json(['message' => 'Hanya project owner atau lead divisi yang bisa menyetujui task ini.'], 403);
         }
 
@@ -214,9 +252,31 @@ class TaskController extends Controller
             'approved_by' => $user->id,
         ]);
 
+        if ($task->created_by && (int) $task->created_by !== (int) $user->id) {
+            $task->creator?->notify(new KruhubNotification(
+                'Pembaruan persetujuan task',
+                "Task {$task->title} {$validated['approval_status']}.",
+                'task_approval',
+                ['team_id' => $team->id, 'task_id' => $task->id],
+            ));
+        }
+
         return response()->json([
             'message' => 'Status approval task berhasil diperbarui.',
             'data' => $task->fresh(['creator', 'assignee', 'approver'])
         ]);
+    }
+
+    private function authorizeProjectAccess(Team $team, User $user): void
+    {
+        if (!$team->canAccessProject($user)) {
+            abort(403, 'Anda tidak memiliki akses ke project ini.');
+        }
+    }
+
+    private function canManageProject(Team $team, User $user): bool
+    {
+        return strtolower((string) $user->role) === 'admin'
+            || $team->canManageMembers($user);
     }
 }

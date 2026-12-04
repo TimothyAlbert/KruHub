@@ -23,6 +23,21 @@ Backend mendengarkan semua antarmuka jaringan supaya emulator/perangkat dapat
 mengaksesnya. Untuk perangkat fisik, izinkan port 8000 di firewall lokal.
 Jangan gunakan konfigurasi HTTP ini untuk server publik.
 
+Fitur reset password mengirim tautan ke email. Untuk mengaktifkannya, isi
+konfigurasi SMTP `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`,
+`MAIL_PASSWORD`, dan `MAIL_FROM_ADDRESS` di `.env`, serta pastikan `APP_URL`
+mengarah ke alamat backend yang dapat dibuka dari perangkat penerima.
+
+Migrasi menambahkan preferensi profil, inbox notifikasi, permintaan bergabung
+project, dan pengaturan platform. Pengaturan persetujuan join aktif secara
+default dan dapat diubah admin.
+
+Role project dan role divisi disimpan terpisah. Role project adalah owner,
+project lead, atau member. Anggota dengan role project member harus berada
+dalam satu divisi dan memiliki role divisi member atau division lead; satu
+divisi hanya dapat memiliki maksimal satu division lead. Owner dan project
+lead tidak memerlukan role divisi.
+
 ### Pengujian
 
 ```powershell

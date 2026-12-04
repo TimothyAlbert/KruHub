@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../services/api_service.dart';
 
 class JoinProjectScreen extends StatefulWidget {
@@ -16,7 +17,10 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
     final code = _codeController.text.trim();
     if (code.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Masukkan ID Project terlebih dahulu'), backgroundColor: Colors.redAccent),
+        const SnackBar(
+          content: Text('Masukkan ID Project terlebih dahulu'),
+          backgroundColor: Colors.redAccent,
+        ),
       );
       return;
     }
@@ -28,13 +32,20 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
     if (mounted) {
       setState(() => _isLoading = false);
       if (res['success'] == true) {
+        final approved = res['status'] == 'approved';
         showDialog(
           context: context,
           builder: (context) => AlertDialog(
             backgroundColor: const Color(0xFF1C1C1E),
-            title: const Text('Permintaan Terkirim', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            content: const Text(
-              'Permintaan bergabung telah dikirimkan. Harap tunggu persetujuan (approval) dari Ketua Pelaksana project tersebut.',
+            title: Text(
+              approved ? 'Berhasil Bergabung' : 'Permintaan Terkirim',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            content: Text(
+              approved ? 'Anda telah ditambahkan sebagai anggota project.' : 'Permintaan bergabung telah dikirimkan. Tunggu persetujuan dari owner atau project leader.',
               style: TextStyle(color: Colors.grey),
             ),
             actions: [
@@ -44,13 +55,16 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
                   Navigator.pop(context, true);
                 },
                 child: const Text('OK', style: TextStyle(color: Colors.white)),
-              )
+              ),
             ],
           ),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res['message'] ?? 'Gagal mengajukan join'), backgroundColor: Colors.redAccent),
+          SnackBar(
+            content: Text(res['message'] ?? 'Gagal mengajukan join'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
     }
@@ -63,7 +77,14 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F0F10),
         elevation: 0,
-        title: const Text('Join a Project', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Join a Project',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -75,7 +96,14 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Masukkan ID / Kode Project', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+              const Text(
+                'Masukkan ID / Kode Project',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
               const SizedBox(height: 8),
               TextField(
                 controller: _codeController,
@@ -85,7 +113,10 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
                   fillColor: const Color(0xFF1C1C1E),
                   hintText: 'Contoh: KRU-U-8F3K2',
                   hintStyle: const TextStyle(color: Colors.grey),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -102,7 +133,7 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Bergabung memerlukan persetujuan dari pembuat/ketua project sebelum Anda dapat mengakses tim.',
+                        'Permintaan bergabung akan ditinjau owner atau project lead. Jika disetujui, mereka akan menempatkan Anda ke divisi terlebih dahulu.',
                         style: TextStyle(color: Colors.grey, fontSize: 12),
                       ),
                     ),
@@ -118,11 +149,19 @@ class _JoinProjectScreenState extends State<JoinProjectScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                   ),
                   child: _isLoading
                       ? const CircularProgressIndicator(color: Colors.black)
-                      : const Text('Kirim Permintaan Join', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      : const Text(
+                          'Gabung ke Project',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                 ),
               ),
             ],

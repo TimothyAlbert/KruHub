@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../services/api_service.dart';
 import '../../services/project_state.dart';
+import '../../widgets/user_greeting_header.dart';
 import '../admin_shell_screen.dart';
 import '../auth/login_screen.dart';
 import '../feature_center_screen.dart';
@@ -34,6 +35,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) {
         setState(() {
           _user = user;
+          final preferences = user?['preferences'];
+          if (preferences is Map) {
+            _notificationsEnabled.value =
+                preferences['notifications_enabled'] as bool? ?? true;
+            _keyboardSafeMode.value =
+                preferences['keyboard_safe_mode'] as bool? ?? true;
+            _locationTracking.value =
+                preferences['location_tracking'] as bool? ?? false;
+            _darkMode.value = preferences['dark_mode'] as bool? ?? true;
+          }
           _isLoading = false;
         });
       }
@@ -48,6 +59,142 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       }
     }
+  }
+
+  Future<void> _updatePreference(
+    String key,
+    ValueNotifier<bool> notifier,
+    bool value,
+  ) async {
+    final previous = notifier.value;
+    notifier.value = value;
+    final result = await ApiService.updatePreferences({key: value});
+    if (!mounted) return;
+    if (result['success'] == true) {
+      final preferences = Map<String, dynamic>.from(
+        _user?['preferences'] as Map? ?? {},
+      )..[key] = value;
+      setState(() {
+        _user = {...?_user, 'preferences': preferences};
+      });
+      return;
+    }
+
+    notifier.value = previous;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result['message'] ?? 'Gagal menyimpan preferensi.'),
+        backgroundColor: Colors.redAccent,
+      ),
+    );
+  }
+
+  Future<void> _editProfile() async {
+    final name = TextEditingController(text: _user?['name']?.toString() ?? '');
+    final email = TextEditingController(
+      text: _user?['email']?.toString() ?? '',
+    );
+    final position = TextEditingController(
+      text: _user?['position']?.toString() ?? '',
+    );
+    final phone = TextEditingController(text: _user?['phone']?.toString() ?? '');
+    final bio = TextEditingController(text: _user?['bio']?.toString() ?? '');
+    final formKey = GlobalKey<FormState>();
+
+    final shouldSave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1C1C1E),
+        title: const Text('Edit profil', style: TextStyle(color: Colors.white)),
+        content: SizedBox(
+          width: 420,
+          child: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _profileField(name, 'Nama', required: true),
+                  _profileField(email, 'Email', required: true),
+                  _profileField(position, 'Posisi'),
+                  _profileField(phone, 'Telepon'),
+                  _profileField(bio, 'Bio', maxLines: 3),
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(context, true);
+              }
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldSave == true) {
+      final result = await ApiService.updateProfile(
+        name: name.text.trim(),
+        email: email.text.trim(),
+        position: position.text.trim(),
+        phone: phone.text.trim(),
+        bio: bio.text.trim(),
+      );
+      if (!mounted) return;
+      if (result['success'] == true) {
+        setState(() => _user = Map<String, dynamic>.from(result['data']));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Profil berhasil diperbarui.')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result['message'] ?? 'Gagal memperbarui profil.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
+
+    name.dispose();
+    email.dispose();
+    position.dispose();
+    phone.dispose();
+    bio.dispose();
+  }
+
+  Widget _profileField(
+    TextEditingController controller,
+    String label, {
+    bool required = false,
+    int maxLines = 1,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextFormField(
+        controller: controller,
+        maxLines: maxLines,
+        style: const TextStyle(color: Colors.white),
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.grey),
+        ),
+        validator: required
+            ? (value) => value == null || value.trim().isEmpty
+                  ? '$label wajib diisi.'
+                  : null
+            : null,
+      ),
+    );
   }
 
   void _handleLogout() async {
@@ -88,56 +235,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              const CircleAvatar(
-                                radius: 24,
-                                backgroundImage: NetworkImage(
-                                  'https://i.pravatar.cc/150?img=12',
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Welcome back',
-                                    style: TextStyle(
-                                      color: Colors.grey,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Hello, ${_user?['name'] ?? 'User'} 👋',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                          Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF1C1C1E),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              icon: const Icon(
-                                Icons.notifications_outlined,
-                                color: Colors.white,
-                              ),
-                              onPressed: () {},
-                            ),
-                          ),
-                        ],
-                      ),
+                      const UserGreetingHeader(),
                       const SizedBox(height: 20),
 
                       Container(
@@ -150,11 +248,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           children: [
                             Row(
                               children: [
-                                const CircleAvatar(
+                                UserAvatar(
+                                  name: _user?['name']?.toString(),
                                   radius: 32,
-                                  backgroundImage: NetworkImage(
-                                    'https://i.pravatar.cc/150?img=12',
-                                  ),
                                 ),
                                 const SizedBox(width: 16),
                                 Expanded(
@@ -181,16 +277,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ],
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFF2C2C2E),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
+                                IconButton(
+                                  onPressed: _editProfile,
+                                  tooltip: 'Edit profil',
+                                  icon: const Icon(
                                     Icons.edit_outlined,
                                     color: Colors.white,
-                                    size: 18,
+                                    size: 20,
                                   ),
                                 ),
                               ],
@@ -384,41 +477,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               'Notifikasi tugas',
                               Icons.notifications_active_outlined,
                               _notificationsEnabled,
-                              onChanged: (value) {
-                                _notificationsEnabled.value = value;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      value
-                                          ? 'Notifikasi diaktifkan'
-                                          : 'Notifikasi dimatikan',
-                                    ),
-                                    behavior: SnackBarBehavior.floating,
-                                    duration: const Duration(seconds: 1),
-                                  ),
-                                );
-                              },
+                              onChanged: (value) => _updatePreference(
+                                'notifications_enabled',
+                                _notificationsEnabled,
+                                value,
+                              ),
                             ),
                             const Divider(color: Color(0xFF2C2C2E), height: 1),
                             _buildSettingSwitch(
                               'Mode keyboard safe',
                               Icons.keyboard_alt_outlined,
                               _keyboardSafeMode,
-                              onChanged: (value) => _keyboardSafeMode.value = value,
+                              onChanged: (value) => _updatePreference(
+                                'keyboard_safe_mode',
+                                _keyboardSafeMode,
+                                value,
+                              ),
                             ),
                             const Divider(color: Color(0xFF2C2C2E), height: 1),
                             _buildSettingSwitch(
                               'Pelacakan lokasi',
                               Icons.location_on_outlined,
                               _locationTracking,
-                              onChanged: (value) => _locationTracking.value = value,
+                              onChanged: (value) => _updatePreference(
+                                'location_tracking',
+                                _locationTracking,
+                                value,
+                              ),
                             ),
                             const Divider(color: Color(0xFF2C2C2E), height: 1),
                             _buildSettingSwitch(
                               'Tema gelap',
                               Icons.dark_mode_outlined,
                               _darkMode,
-                              onChanged: (value) => _darkMode.value = value,
+                              onChanged: (value) => _updatePreference(
+                                'dark_mode',
+                                _darkMode,
+                                value,
+                              ),
                             ),
                           ],
                         ),
@@ -456,14 +552,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             const SizedBox(height: 16),
                             _buildAccountRow(
                               Icons.movie_creation_outlined,
-                              'Division',
-                              _user?['division'] ?? 'General',
+                              'Position',
+                              _user?['position'] ?? '-',
                             ),
                             const SizedBox(height: 16),
                             _buildAccountRow(
                               Icons.email_outlined,
                               'Email',
                               _user?['email'] ?? '-',
+                            ),
+                            const SizedBox(height: 16),
+                            _buildAccountRow(
+                              Icons.phone_outlined,
+                              'Phone',
+                              _user?['phone'] ?? '-',
                             ),
                           ],
                         ),
@@ -528,7 +630,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ],
           ),
-          activeColor: Colors.blueAccent,
+          activeThumbColor: Colors.blueAccent,
         );
       },
     );

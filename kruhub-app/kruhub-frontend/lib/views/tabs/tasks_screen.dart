@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/project_state.dart';
+import '../../widgets/user_greeting_header.dart';
 
 class TasksScreen extends StatefulWidget {
   const TasksScreen({super.key});
@@ -15,19 +16,16 @@ class _TasksScreenState extends State<TasksScreen> {
   List<dynamic> _tasks = [];
   bool _isLoading = true;
   bool _canCreateTask = false;
+  bool _canApproveTasks = false;
+  bool _canApproveAllDivisions = false;
+  String? _currentUserDivision;
+  String _defaultDivision = 'General';
   String? _selectedDivision;
   String? _selectedStatus;
   String? _selectedApprovalStatus;
   String _searchQuery = '';
 
-  final List<String> _divisionOptions = const [
-    'General',
-    'Engineering',
-    'Marketing',
-    'Finance',
-    'Operations',
-    'Product',
-  ];
+  List<String> _divisionOptions = ['General'];
   final List<String> _statusOptions = const [
     'In Progress',
     'Review',
@@ -53,14 +51,26 @@ class _TasksScreenState extends State<TasksScreen> {
     super.dispose();
   }
 
-  void _onProjectChanged() => _fetchTasks();
+  void _onProjectChanged() {
+    _selectedDivision = null;
+    _selectedStatus = null;
+    _selectedApprovalStatus = null;
+    _searchQuery = '';
+    _fetchTasks();
+  }
 
   Future<void> _fetchTasks() async {
     if (ApiService.activeProjectId == null) {
       if (mounted) {
         setState(() {
+          _tasks = [];
           _isLoading = false;
           _canCreateTask = false;
+          _canApproveTasks = false;
+          _canApproveAllDivisions = false;
+          _currentUserDivision = null;
+          _divisionOptions = ['General'];
+          _defaultDivision = 'General';
         });
       }
       return;
@@ -75,6 +85,7 @@ class _TasksScreenState extends State<TasksScreen> {
         approvalStatus: _selectedApprovalStatus,
         search: _searchQuery,
       );
+      final project = await ApiService.getTeamDetails();
       final members = await ApiService.getTeamMembers();
       final selfMember = <dynamic>[];
 
@@ -87,21 +98,47 @@ class _TasksScreenState extends State<TasksScreen> {
       }
 
       final member = selfMember.isNotEmpty ? selfMember.first : null;
+      final divisions = <String>{'General'};
+      final projectDivisions = project['divisions'];
+      if (projectDivisions is List) {
+        for (final division in projectDivisions) {
+          final name = (division['name'] ?? '').toString().trim();
+          if (name.isNotEmpty) divisions.add(name);
+        }
+      }
+      for (final task in tasks) {
+        final division = (task['division'] ?? '').toString().trim();
+        if (division.isNotEmpty) divisions.add(division);
+      }
       final role = (member?['role'] ?? member?['pivot']?['role'] ?? 'member')
           .toString()
           .toLowerCase();
+      final divisionRole =
+          (member?['division_role'] ?? member?['pivot']?['division_role'] ?? '')
+              .toString()
+              .toLowerCase();
       final canManage =
           member?['can_manage_members'] == true ||
           member?['can_manage_this_member'] == true;
+      final canManageAllDivisions =
+          role == 'owner' ||
+          role == 'project_lead' ||
+          member?['can_manage_members'] == true;
 
       if (mounted) {
         setState(() {
           _tasks = tasks;
+          _divisionOptions = divisions.toList()..sort();
+          _defaultDivision = (member?['division'] ?? 'General').toString();
+          _currentUserDivision = member?['division']?.toString();
           _canCreateTask =
               role == 'owner' ||
               role == 'project_lead' ||
-              role == 'division_lead' ||
+              divisionRole == 'division_lead' ||
               canManage;
+          _canApproveTasks =
+              canManageAllDivisions || divisionRole == 'division_lead';
+          _canApproveAllDivisions = canManageAllDivisions;
           _isLoading = false;
         });
       }
@@ -118,10 +155,39 @@ class _TasksScreenState extends State<TasksScreen> {
     }
   }
 
+  bool _canApproveTask(Map<String, dynamic> task) {
+    if (!_canApproveTasks) return false;
+    if (_canApproveAllDivisions) return true;
+    return (task['division'] ?? 'General').toString() == _currentUserDivision;
+  }
+
+  Future<void> _updateTaskStatus(
+    Map<String, dynamic> task,
+    String status,
+  ) async {
+    final taskId = int.tryParse(task['id']?.toString() ?? '');
+    if (taskId == null) return;
+    final result = await ApiService.updateTaskStatus(taskId, status);
+    if (!mounted) return;
+    if (result['success'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Status task berhasil diperbarui.')),
+      );
+      await _fetchTasks();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['message'] ?? 'Gagal memperbarui status task.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
   Future<void> _openCreateTaskSheet() async {
     final formKey = GlobalKey<FormState>();
     final titleController = TextEditingController();
-    final divisionController = TextEditingController(text: 'General');
+    final divisionController = TextEditingController(text: _defaultDivision);
     final statusController = TextEditingController(text: 'In Progress');
     final deadlineController = TextEditingController();
     final assigneeController = TextEditingController();
@@ -490,6 +556,9 @@ class _TasksScreenState extends State<TasksScreen> {
     final assignee = task['assignee'] is Map
         ? task['assignee']['name'] ?? 'Belum ditugaskan'
         : 'Belum ditugaskan';
+    final assigneeId = task['assignee_id'] ?? task['assignee']?['id'];
+    final isCurrentUserAssignee =
+        assigneeId?.toString() == ApiService.currentUserId?.toString();
 
     showModalBottomSheet(
       context: context,
@@ -535,32 +604,59 @@ class _TasksScreenState extends State<TasksScreen> {
             _infoRow('Status', status),
             _infoRow('Approval', approval),
             _infoRow('Penanggung Jawab', assignee),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      _approveTask(task, 'Rejected');
-                    },
-                    icon: const Icon(Icons.close),
-                    label: const Text('Tolak'),
-                  ),
+            if (isCurrentUserAssignee) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _statusOptions.contains(status)
+                    ? status
+                    : _statusOptions.first,
+                dropdownColor: const Color(0xFF1B1B1D),
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Perbarui status tugas',
+                  labelStyle: TextStyle(color: Colors.grey),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      _approveTask(task, 'Approved');
-                    },
-                    icon: const Icon(Icons.check),
-                    label: const Text('Approve'),
+                items: _statusOptions
+                    .map(
+                      (value) =>
+                          DropdownMenuItem(value: value, child: Text(value)),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value == null || value == status) return;
+                  Navigator.pop(context);
+                  _updateTaskStatus(Map<String, dynamic>.from(task), value);
+                },
+              ),
+            ],
+            if (_canApproveTask(task)) ...[
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        _approveTask(task, 'Rejected');
+                      },
+                      icon: const Icon(Icons.close),
+                      label: const Text('Tolak'),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        _approveTask(task, 'Approved');
+                      },
+                      icon: const Icon(Icons.check),
+                      label: const Text('Approve'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -601,56 +697,7 @@ class _TasksScreenState extends State<TasksScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          const CircleAvatar(
-                            radius: 24,
-                            backgroundImage: NetworkImage(
-                              'https://i.pravatar.cc/150?img=12',
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: const [
-                              Text(
-                                'Welcome back',
-                                style: TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Hello, Timothy 👋',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      Container(
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF1C1C1E),
-                          shape: BoxShape.circle,
-                        ),
-                        child: IconButton(
-                          icon: const Icon(
-                            Icons.notifications_outlined,
-                            color: Colors.white,
-                          ),
-                          onPressed: () {},
-                        ),
-                      ),
-                    ],
-                  ),
+                  const UserGreetingHeader(),
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -854,37 +901,49 @@ class _TasksScreenState extends State<TasksScreen> {
                                                         .spaceBetween,
                                                 children: [
                                                   _buildApprovalBadge(approval),
-                                                  Row(
-                                                    children: [
-                                                      TextButton(
-                                                        onPressed: () =>
-                                                            _approveTask(
-                                                              task,
-                                                              'Rejected',
+                                                  if (_canApproveTask(
+                                                    Map<String, dynamic>.from(
+                                                      task,
+                                                    ),
+                                                  ))
+                                                    Row(
+                                                      children: [
+                                                        TextButton(
+                                                          onPressed: () =>
+                                                              _approveTask(
+                                                                Map<
+                                                                  String,
+                                                                  dynamic
+                                                                >.from(task),
+                                                                'Rejected',
+                                                              ),
+                                                          child: const Text(
+                                                            'Tolak',
+                                                            style: TextStyle(
+                                                              color:
+                                                                  Colors.orange,
                                                             ),
-                                                        child: const Text(
-                                                          'Tolak',
-                                                          style: TextStyle(
-                                                            color:
-                                                                Colors.orange,
                                                           ),
                                                         ),
-                                                      ),
-                                                      TextButton(
-                                                        onPressed: () =>
-                                                            _approveTask(
-                                                              task,
-                                                              'Approved',
+                                                        TextButton(
+                                                          onPressed: () =>
+                                                              _approveTask(
+                                                                Map<
+                                                                  String,
+                                                                  dynamic
+                                                                >.from(task),
+                                                                'Approved',
+                                                              ),
+                                                          child: const Text(
+                                                            'Approve',
+                                                            style: TextStyle(
+                                                              color:
+                                                                  Colors.green,
                                                             ),
-                                                        child: const Text(
-                                                          'Approve',
-                                                          style: TextStyle(
-                                                            color: Colors.green,
                                                           ),
                                                         ),
-                                                      ),
-                                                    ],
-                                                  ),
+                                                      ],
+                                                    ),
                                                 ],
                                               ),
                                             ],
