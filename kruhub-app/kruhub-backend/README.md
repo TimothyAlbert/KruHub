@@ -32,11 +32,37 @@ Migrasi menambahkan preferensi profil, inbox notifikasi, permintaan bergabung
 project, dan pengaturan platform. Pengaturan persetujuan join aktif secara
 default dan dapat diubah admin.
 
+Untuk membuat akun admin tanpa menghapus data lain, jalankan seeder khusus:
+
+```powershell
+php artisan db:seed --class=AdminUserSeeder
+```
+
+Di lingkungan lokal/testing, akun baru memakai `admin@kruhub.com` dan password
+`password123`. Email dapat diganti dengan `SEED_ADMIN_EMAIL`. Di lingkungan
+non-lokal, wajib atur `SEED_ADMIN_PASSWORD` (minimal 12 karakter) terlebih
+dahulu. Jika akun admin dengan email tersebut sudah ada, seeder membiarkannya
+tetap tanpa mengubah password. `DatabaseSeeder` tetap berisi data demo dan
+bersifat destruktif; jangan jalankan pada database berisi data penting.
+
 Role project dan role divisi disimpan terpisah. Role project adalah owner,
 project lead, atau member. Anggota dengan role project member harus berada
 dalam satu divisi dan memiliki role divisi member atau division lead; satu
 divisi hanya dapat memiliki maksimal satu division lead. Owner dan project
 lead tidak memerlukan role divisi.
+
+Admin dapat melihat daftar project yang dimiliki atau diikuti setiap akun
+melalui detail `/api/admin/users/{user}` dan mengganti password akun melalui
+`PUT /api/admin/users/{user}`. Owner dan project lead dapat mengubah pengaturan
+project; field `new_divisions` pada `PUT /api/team` menambahkan divisi baru
+
+Checkpoint lokasi disimpan sebagai satu lokasi terbaru per anggota per project,
+bukan riwayat atau pelacakan latar belakang. Pengguna harus mengaktifkan izin
+berbagi lokasi di profil dan menekan tombol Bagikan secara eksplisit. Owner dan
+project lead dapat melihat checkpoint project; division lead hanya melihat
+checkpoint divisinya; anggota hanya melihat checkpoint miliknya. Checkpoint
+dihapus saat anggota dihapus, berpindah role/divisi, menghapus checkpoint
+sendiri, atau menonaktifkan izin berbagi lokasi di profil.
 
 ### Pengujian
 

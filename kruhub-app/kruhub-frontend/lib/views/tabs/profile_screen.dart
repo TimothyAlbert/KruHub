@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/app_language.dart';
 import '../../services/api_service.dart';
 import '../../services/project_state.dart';
 import '../../widgets/user_greeting_header.dart';
+import '../../widgets/kruhub_visuals.dart';
 import '../admin_shell_screen.dart';
 import '../auth/login_screen.dart';
 import '../feature_center_screen.dart';
@@ -18,10 +20,14 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   Map<String, dynamic>? _user;
   bool _isLoading = true;
+  String _language = 'en';
   final ValueNotifier<bool> _notificationsEnabled = ValueNotifier(true);
   final ValueNotifier<bool> _keyboardSafeMode = ValueNotifier(true);
   final ValueNotifier<bool> _locationTracking = ValueNotifier(false);
   final ValueNotifier<bool> _darkMode = ValueNotifier(true);
+
+  String _text(String english, String indonesian) =>
+      AppLanguage.text(context, english, indonesian);
 
   @override
   void initState() {
@@ -44,6 +50,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _locationTracking.value =
                 preferences['location_tracking'] as bool? ?? false;
             _darkMode.value = preferences['dark_mode'] as bool? ?? true;
+            _language = preferences['language']?.toString() == 'id'
+                ? 'id'
+                : 'en';
+            AppLanguage.setLanguage(_language);
           }
           _isLoading = false;
         });
@@ -89,6 +99,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Future<void> _updateLanguage(String languageCode) async {
+    final previous = _language;
+    setState(() => _language = languageCode);
+    final result = await ApiService.updatePreferences({
+      'language': languageCode,
+    });
+    if (!mounted) return;
+    if (result['success'] == true) {
+      final preferences = Map<String, dynamic>.from(
+        _user?['preferences'] as Map? ?? {},
+      )..['language'] = languageCode;
+      setState(() {
+        _language = languageCode;
+        _user = {...?_user, 'preferences': preferences};
+      });
+      AppLanguage.setLanguage(languageCode);
+      return;
+    }
+
+    setState(() => _language = previous);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result['message'] ?? 'Unable to save language preference.',
+        ),
+        backgroundColor: Colors.redAccent,
+      ),
+    );
+  }
+
   Future<void> _editProfile() async {
     final name = TextEditingController(text: _user?['name']?.toString() ?? '');
     final email = TextEditingController(
@@ -97,7 +137,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final position = TextEditingController(
       text: _user?['position']?.toString() ?? '',
     );
-    final phone = TextEditingController(text: _user?['phone']?.toString() ?? '');
+    final phone = TextEditingController(
+      text: _user?['phone']?.toString() ?? '',
+    );
     final bio = TextEditingController(text: _user?['bio']?.toString() ?? '');
     final formKey = GlobalKey<FormState>();
 
@@ -240,10 +282,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                       Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1C1C1E),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
+                        decoration: KruHubVisuals.cardDecoration(),
                         child: Column(
                           children: [
                             Row(
@@ -456,8 +495,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      const Text(
-                        'Settings',
+                      Text(
+                        _text('Settings', 'Pengaturan'),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -467,14 +506,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1C1C1E),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
+                        decoration: KruHubVisuals.cardDecoration(),
                         child: Column(
                           children: [
                             _buildSettingSwitch(
-                              'Notifikasi tugas',
+                              _text('Task notifications', 'Notifikasi tugas'),
                               Icons.notifications_active_outlined,
                               _notificationsEnabled,
                               onChanged: (value) => _updatePreference(
@@ -485,7 +521,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                             const Divider(color: Color(0xFF2C2C2E), height: 1),
                             _buildSettingSwitch(
-                              'Mode keyboard safe',
+                              _text('Keyboard safe mode', 'Mode keyboard aman'),
                               Icons.keyboard_alt_outlined,
                               _keyboardSafeMode,
                               onChanged: (value) => _updatePreference(
@@ -496,7 +532,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                             const Divider(color: Color(0xFF2C2C2E), height: 1),
                             _buildSettingSwitch(
-                              'Pelacakan lokasi',
+                              _text(
+                                'Share location checkpoints',
+                                'Bagikan checkpoint lokasi',
+                              ),
                               Icons.location_on_outlined,
                               _locationTracking,
                               onChanged: (value) => _updatePreference(
@@ -507,7 +546,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                             const Divider(color: Color(0xFF2C2C2E), height: 1),
                             _buildSettingSwitch(
-                              'Tema gelap',
+                              _text('Dark theme', 'Tema gelap'),
                               Icons.dark_mode_outlined,
                               _darkMode,
                               onChanged: (value) => _updatePreference(
@@ -516,13 +555,60 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 value,
                               ),
                             ),
+                            const Divider(color: Color(0xFF2C2C2E), height: 1),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.language,
+                                    color: Colors.white70,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      _text('Language', 'Bahasa'),
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  DropdownButton<String>(
+                                    value: _language,
+                                    dropdownColor: const Color(0xFF1C1C1E),
+                                    style: const TextStyle(color: Colors.white),
+                                    underline: const SizedBox.shrink(),
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: 'en',
+                                        child: Text('English'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'id',
+                                        child: Text('Bahasa Indonesia'),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      if (value != null) {
+                                        _updateLanguage(value);
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
                       const SizedBox(height: 24),
 
-                      const Text(
-                        'Account Details',
+                      Text(
+                        _text('Account Details', 'Detail akun'),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -532,10 +618,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1C1C1E),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
+                        decoration: KruHubVisuals.cardDecoration(),
                         child: Column(
                           children: [
                             _buildAccountRow(
@@ -578,8 +661,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         child: ElevatedButton.icon(
                           onPressed: _handleLogout,
                           icon: const Icon(Icons.logout, color: Colors.white),
-                          label: const Text(
-                            'Keluar / Logout',
+                          label: Text(
+                            _text('Log out', 'Keluar'),
                             style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
@@ -615,7 +698,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
       valueListenable: notifier,
       builder: (context, value, child) {
         return SwitchListTile.adaptive(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 2,
+          ),
           value: value,
           onChanged: onChanged,
           title: Row(

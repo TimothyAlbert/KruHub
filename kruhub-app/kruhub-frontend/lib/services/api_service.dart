@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'app_language.dart';
+
 class ApiService {
   static const String _configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
@@ -64,6 +66,12 @@ class ApiService {
           currentUserId = int.tryParse(
             currentUserProfile?['id']?.toString() ?? '',
           );
+          final preferences = currentUserProfile?['preferences'];
+          AppLanguage.setLanguage(
+            preferences is Map
+                ? (preferences['language'] ?? 'en').toString()
+                : 'en',
+          );
         }
         return true;
       }
@@ -121,6 +129,7 @@ class ApiService {
       currentUserId = null;
       currentUserProfile = null;
       activeProjectId = null;
+      AppLanguage.setLanguage('en');
     }
   }
 
@@ -143,6 +152,12 @@ class ApiService {
         if (isCurrentUserAdmin) {
           activeProjectId = null;
         }
+        final preferences = profile['preferences'];
+        AppLanguage.setLanguage(
+          preferences is Map
+              ? (preferences['language'] ?? 'en').toString()
+              : 'en',
+        );
         return profile;
       }
       throw Exception(
@@ -188,7 +203,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> updatePreferences(
-    Map<String, bool> preferences,
+    Map<String, dynamic> preferences,
   ) async {
     try {
       final response = await http.put(
@@ -372,6 +387,22 @@ class ApiService {
       print('ðŸš¨ ERROR KONEKSI GET ALL USERS: $e');
       rethrow;
     }
+  }
+
+  static Future<List<dynamic>> getAdminUserProjects(int userId) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/admin/users/$userId'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is Map && data['projects'] is List) {
+      return data['projects'] as List<dynamic>;
+    }
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat project user'
+          : 'Respons project user tidak valid',
+    );
   }
 
   static Future<Map<String, dynamic>> getAdminDashboardSummary() async {
@@ -867,6 +898,59 @@ class ApiService {
     );
   }
 
+  static Future<List<dynamic>> getTeamLocationCheckpoints() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/team/location-checkpoints'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is List) return data;
+    throw Exception(
+      data is Map
+          ? data['message'] ?? 'Gagal memuat checkpoint lokasi'
+          : 'Respons checkpoint lokasi tidak valid',
+    );
+  }
+
+  static Future<Map<String, dynamic>> shareTeamLocationCheckpoint({
+    required double latitude,
+    required double longitude,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/team/location-checkpoints'),
+      headers: headers,
+      body: jsonEncode({'latitude': latitude, 'longitude': longitude}),
+    );
+    final data = jsonDecode(response.body);
+    if ((response.statusCode == 200 || response.statusCode == 201) &&
+        data is Map) {
+      return {'success': true, 'data': data['data']};
+    }
+    return {
+      'success': false,
+      'message': data is Map
+          ? data['message'] ?? 'Gagal membagikan checkpoint lokasi'
+          : 'Respons checkpoint lokasi tidak valid',
+    };
+  }
+
+  static Future<Map<String, dynamic>> deleteTeamLocationCheckpoint() async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/team/location-checkpoints'),
+      headers: headers,
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data is Map) {
+      return {'success': true, 'message': data['message']};
+    }
+    return {
+      'success': false,
+      'message': data is Map
+          ? data['message'] ?? 'Gagal menghapus checkpoint lokasi'
+          : 'Respons penghapusan checkpoint tidak valid',
+    };
+  }
+
   static Future<Map<String, dynamic>> updateTeam({
     String? name,
     String? description,
@@ -879,6 +963,7 @@ class ApiService {
     String? location,
     String? objective,
     String? scope,
+    List<String>? newDivisions,
   }) async {
     try {
       final body = <String, dynamic>{};
@@ -906,6 +991,9 @@ class ApiService {
       if ((objective ?? '').trim().isNotEmpty)
         body['objective'] = objective!.trim();
       if ((scope ?? '').trim().isNotEmpty) body['scope'] = scope!.trim();
+      if (newDivisions != null && newDivisions.isNotEmpty) {
+        body['new_divisions'] = newDivisions;
+      }
 
       final response = await http.put(
         Uri.parse('$baseUrl/team'),
@@ -929,19 +1017,17 @@ class ApiService {
 
   static Future<Map<String, dynamic>> createTask({
     required String title,
-    String? division,
-    String? status,
+    required String division,
     String? deadlineDate,
-    int? assigneeId,
+    required int assigneeId,
   }) async {
     try {
       final body = <String, dynamic>{
         'title': title,
-        if ((division ?? '').trim().isNotEmpty) 'division': division!.trim(),
-        if ((status ?? '').trim().isNotEmpty) 'status': status!.trim(),
+        'division': division.trim(),
+        'assignee_id': assigneeId,
         if ((deadlineDate ?? '').trim().isNotEmpty)
           'deadline_date': deadlineDate!.trim(),
-        if (assigneeId != null) 'assignee_id': assigneeId,
       };
 
       final response = await http.post(
@@ -961,6 +1047,71 @@ class ApiService {
     } catch (e) {
       print('ðŸš¨ ERROR KONEKSI CREATE TASK: $e');
       return {'success': false, 'message': 'Koneksi error: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> submitTask({
+    required int taskId,
+    required String submissionNote,
+    required Uint8List fileBytes,
+    required String fileName,
+  }) async {
+    try {
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$baseUrl/tasks/$taskId/submit'),
+      );
+      final requestHeaders = Map<String, String>.from(headers)
+        ..remove('Content-Type');
+      request.headers.addAll(requestHeaders);
+      request.fields['submission_note'] = submissionNote;
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'submission_file',
+          fileBytes,
+          filename: fileName,
+        ),
+      );
+
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      final data = jsonDecode(response.body);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {'success': true, 'data': data['data'] ?? data};
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Unable to submit the task.',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Connection error: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> downloadTaskSubmissionFile(
+    int taskId,
+  ) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/tasks/$taskId/submission-file'),
+        headers: headers,
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {'success': true, 'bytes': response.bodyBytes};
+      }
+
+      var message = 'Unable to download the submitted file.';
+      try {
+        final data = jsonDecode(response.body);
+        if (data is Map && data['message'] is String) {
+          message = data['message'] as String;
+        }
+      } on FormatException {
+        // Keep the readable fallback when the server does not return JSON.
+      }
+      return {'success': false, 'message': message};
+    } catch (e) {
+      return {'success': false, 'message': 'Connection error: $e'};
     }
   }
 

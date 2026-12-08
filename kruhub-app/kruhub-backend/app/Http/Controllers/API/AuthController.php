@@ -4,11 +4,13 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\PlatformSetting;
+use App\Models\Team;
 use App\Models\User;
 use App\Models\UserDeviceToken;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Auth\Notifications\ResetPassword;
 
@@ -149,6 +151,7 @@ class AuthController extends Controller
             'preferences.keyboard_safe_mode' => 'sometimes|boolean',
             'preferences.location_tracking' => 'sometimes|boolean',
             'preferences.dark_mode' => 'sometimes|boolean',
+            'preferences.language' => 'sometimes|string|in:en,id',
         ]);
 
         $user = $request->user();
@@ -157,6 +160,12 @@ class AuthController extends Controller
             $validated['preferences'],
         );
         $user->save();
+
+        if (($validated['preferences']['location_tracking'] ?? null) === false) {
+            DB::table('team_location_checkpoints')
+                ->where('user_id', $user->id)
+                ->delete();
+        }
 
         return response()->json([
             'message' => 'Preferensi berhasil disimpan.',
@@ -211,7 +220,36 @@ class AuthController extends Controller
     {
         $this->ensureAdmin($request);
 
-        return response()->json($this->sanitizeUser($user));
+        $projects = Team::query()
+            ->where(function ($query) use ($user) {
+                $query->where('owner_id', $user->id)
+                    ->orWhereHas('members', function ($members) use ($user) {
+                        $members->where('users.id', $user->id);
+                    });
+            })
+            ->with(['members' => function ($members) use ($user) {
+                $members->where('users.id', $user->id);
+            }])
+            ->orderBy('name')
+            ->get(['id', 'name', 'project_status', 'owner_id'])
+            ->map(function (Team $team) use ($user) {
+                $membership = $team->members->first();
+
+                return [
+                    'id' => $team->id,
+                    'name' => $team->name,
+                    'project_status' => $team->project_status,
+                    'role' => (int) $team->owner_id === (int) $user->id
+                        ? 'owner'
+                        : ($membership?->pivot?->role ?? 'member'),
+                ];
+            })
+            ->values();
+
+        return response()->json(array_merge(
+            $this->sanitizeUser($user),
+            ['projects' => $projects],
+        ));
     }
 
     public function updateUser(Request $request, User $user)

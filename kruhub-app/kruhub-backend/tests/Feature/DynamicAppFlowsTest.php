@@ -9,7 +9,10 @@ use App\Models\Division;
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\UploadedFile;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -97,10 +100,15 @@ class DynamicAppFlowsTest extends TestCase
             'preferences' => [
                 'notifications_enabled' => false,
                 'dark_mode' => false,
+                'language' => 'id',
             ],
         ])->assertOk()
             ->assertJsonPath('preferences.notifications_enabled', false)
-            ->assertJsonPath('preferences.dark_mode', false);
+            ->assertJsonPath('preferences.dark_mode', false)
+            ->assertJsonPath('preferences.language', 'id');
+        $this->putJson('/api/user/preferences', [
+            'preferences' => ['language' => 'fr'],
+        ])->assertUnprocessable();
 
         $this->putJson('/api/user/profile', [
             'name' => 'Updated Profile',
@@ -173,6 +181,55 @@ class DynamicAppFlowsTest extends TestCase
         ]);
     }
 
+    public function test_admin_can_view_a_users_projects_and_change_their_password(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $user = User::factory()->create();
+        $otherOwner = User::factory()->create();
+
+        $ownedProject = Team::create([
+            'name' => 'Owned Project',
+            'team_code' => 'KRU-OWNED-001',
+            'owner_id' => $user->id,
+        ]);
+        $memberProject = Team::create([
+            'name' => 'Member Project',
+            'team_code' => 'KRU-MEMBER-001',
+            'owner_id' => $otherOwner->id,
+        ]);
+        $memberProject->members()->attach($user->id, ['role' => 'project_lead']);
+
+        Sanctum::actingAs($admin);
+
+        $this->getJson('/api/admin/users/'.$user->id)
+            ->assertOk()
+            ->assertJsonCount(2, 'projects')
+            ->assertJsonFragment([
+                'id' => $ownedProject->id,
+                'name' => 'Owned Project',
+                'role' => 'owner',
+            ])
+            ->assertJsonFragment([
+                'id' => $memberProject->id,
+                'name' => 'Member Project',
+                'role' => 'project_lead',
+            ]);
+
+        $this->putJson('/api/admin/users/'.$user->id, [
+            'password' => 'new-secure-password',
+        ])->assertOk();
+
+        $this->assertTrue(
+            Hash::check('new-secure-password', $user->fresh()->password),
+        );
+
+        Sanctum::actingAs($otherOwner);
+        $this->getJson('/api/admin/users/'.$user->id)->assertForbidden();
+        $this->putJson('/api/admin/users/'.$user->id, [
+            'password' => 'not-authorized',
+        ])->assertForbidden();
+    }
+
     public function test_project_creation_persists_configured_divisions(): void
     {
         $owner = User::factory()->create();
@@ -188,6 +245,77 @@ class DynamicAppFlowsTest extends TestCase
         $this->assertDatabaseHas('divisions', [
             'team_id' => $teamId,
             'name' => 'Creative',
+        ]);
+    }
+
+    public function test_project_owner_can_edit_project_and_add_divisions(): void
+    {
+        $owner = User::factory()->create();
+        $team = Team::create([
+            'name' => 'Editable Team Project',
+            'team_code' => 'KRU-EDIT-TEAM-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $team->divisions()->create([
+            'name' => 'General',
+            'slug' => 'general',
+        ]);
+
+        Sanctum::actingAs($owner);
+
+        $this->putJson(
+            '/api/team',
+            [
+                'name' => 'Updated Team Project',
+                'new_divisions' => ['Production', 'production', 'General'],
+            ],
+            ['X-Project-ID' => (string) $team->id],
+        )->assertOk()
+            ->assertJsonPath('data.name', 'Updated Team Project')
+            ->assertJsonCount(2, 'data.divisions');
+
+        $this->assertDatabaseHas('teams', [
+            'id' => $team->id,
+            'name' => 'Updated Team Project',
+        ]);
+        $this->assertDatabaseHas('divisions', [
+            'team_id' => $team->id,
+            'name' => 'Production',
+            'slug' => 'production',
+        ]);
+        $this->assertDatabaseCount('divisions', 2);
+    }
+
+    public function test_project_member_cannot_edit_project_or_add_divisions(): void
+    {
+        $owner = User::factory()->create();
+        $member = User::factory()->create();
+        $team = Team::create([
+            'name' => 'Member Restricted Project',
+            'team_code' => 'KRU-RESTRICT-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($member->id, ['role' => 'member']);
+
+        Sanctum::actingAs($member);
+
+        $this->putJson(
+            '/api/team',
+            [
+                'name' => 'Unauthorized Change',
+                'new_divisions' => ['Unauthorized Division'],
+            ],
+            ['X-Project-ID' => (string) $team->id],
+        )->assertForbidden();
+
+        $this->assertDatabaseMissing('teams', [
+            'id' => $team->id,
+            'name' => 'Unauthorized Change',
+        ]);
+        $this->assertDatabaseMissing('divisions', [
+            'team_id' => $team->id,
+            'name' => 'Unauthorized Division',
         ]);
     }
 
@@ -312,6 +440,152 @@ class DynamicAppFlowsTest extends TestCase
         ], $headers)->assertUnprocessable();
     }
 
+    public function test_member_position_can_be_cleared_with_a_null_value(): void
+    {
+        $owner = User::factory()->create();
+        $member = User::factory()->create();
+        $member->position = 'Designer';
+        $member->save();
+        $team = Team::create([
+            'name' => 'Position Update Project',
+            'team_code' => 'KRU-POSITION-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $division = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Creative Media',
+            'slug' => 'creative-media',
+        ]);
+        $team->members()->attach($member->id, [
+            'role' => 'member',
+            'division_role' => 'member',
+            'division_id' => $division->id,
+        ]);
+
+        Sanctum::actingAs($owner);
+        $this->putJson('/api/team/members/'.$member->id, [
+            'position' => null,
+        ], ['X-Project-ID' => (string) $team->id])
+            ->assertOk();
+
+        $this->assertNull($member->fresh()->position);
+    }
+
+    public function test_location_checkpoints_require_opt_in_and_are_scoped_by_project_role_and_division(): void
+    {
+        $owner = User::factory()->create();
+        $divisionLead = User::factory()->create();
+        $creativeMember = User::factory()->create();
+        $financeMember = User::factory()->create();
+        $outsideUser = User::factory()->create();
+        $creativeMember->preferences = ['location_tracking' => false];
+        $creativeMember->save();
+        $financeMember->preferences = ['location_tracking' => true];
+        $financeMember->save();
+
+        $team = Team::create([
+            'name' => 'Location Checkpoint Project',
+            'team_code' => 'KRU-LOCATION-001',
+            'owner_id' => $owner->id,
+        ]);
+        $creativeDivision = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Creative Media',
+            'slug' => 'creative-media',
+        ]);
+        $financeDivision = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Finance',
+            'slug' => 'finance',
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $team->members()->attach($divisionLead->id, [
+            'role' => 'member',
+            'division_role' => 'division_lead',
+            'division_id' => $creativeDivision->id,
+        ]);
+        $team->members()->attach($creativeMember->id, [
+            'role' => 'member',
+            'division_role' => 'member',
+            'division_id' => $creativeDivision->id,
+        ]);
+        $team->members()->attach($financeMember->id, [
+            'role' => 'member',
+            'division_role' => 'member',
+            'division_id' => $financeDivision->id,
+        ]);
+        $headers = ['X-Project-ID' => (string) $team->id];
+
+        Sanctum::actingAs($creativeMember);
+        $this->postJson('/api/team/location-checkpoints', [
+            'latitude' => -6.2,
+            'longitude' => 106.8,
+        ], $headers)->assertForbidden();
+        $this->putJson('/api/user/preferences', [
+            'preferences' => ['location_tracking' => true],
+        ])->assertOk();
+        $this->postJson('/api/team/location-checkpoints', [
+            'latitude' => -6.2,
+            'longitude' => 106.8,
+        ], $headers)->assertOk();
+        $this->postJson('/api/team/location-checkpoints', [
+            'latitude' => 91,
+            'longitude' => 106.8,
+        ], $headers)->assertUnprocessable();
+        $this->getJson('/api/team/location-checkpoints', $headers)
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.name', $creativeMember->name);
+
+        $creativeMember->preferences = ['location_tracking' => false];
+        $creativeMember->save();
+        $this->postJson('/api/team/location-checkpoints', [
+            'latitude' => -6.2,
+            'longitude' => 106.8,
+        ], $headers)->assertForbidden();
+
+        $financeMember->preferences = ['location_tracking' => true];
+        $financeMember->save();
+        Sanctum::actingAs($financeMember);
+        $this->postJson('/api/team/location-checkpoints', [
+            'latitude' => -7.2,
+            'longitude' => 110.4,
+        ], $headers)->assertOk();
+
+        Sanctum::actingAs($divisionLead);
+        $this->getJson('/api/team/location-checkpoints', $headers)
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.name', $creativeMember->name);
+
+        Sanctum::actingAs($owner);
+        $this->getJson('/api/team/location-checkpoints', $headers)
+            ->assertOk()
+            ->assertJsonCount(2);
+
+        Sanctum::actingAs($creativeMember);
+        $this->putJson('/api/user/preferences', [
+            'preferences' => ['location_tracking' => false],
+        ])->assertOk();
+        $this->assertDatabaseMissing('team_location_checkpoints', [
+            'team_id' => $team->id,
+            'user_id' => $creativeMember->id,
+        ]);
+
+        Sanctum::actingAs($financeMember);
+        $this->deleteJson('/api/team/location-checkpoints', [], $headers)
+            ->assertOk();
+        $this->assertDatabaseMissing('team_location_checkpoints', [
+            'team_id' => $team->id,
+            'user_id' => $financeMember->id,
+        ]);
+
+        Sanctum::actingAs($outsideUser);
+        $this->getJson('/api/team/location-checkpoints', $headers)
+            ->assertForbidden();
+    }
+
     public function test_each_division_can_have_at_most_one_division_lead(): void
     {
         $owner = User::factory()->create();
@@ -397,15 +671,17 @@ class DynamicAppFlowsTest extends TestCase
             'team_id' => $team->id,
             'title' => 'Creative task',
             'division' => 'Creative Media',
-            'status' => 'In Progress',
+            'status' => 'Done',
             'created_by' => $owner->id,
+            'approval_status' => 'Pending',
         ]);
         $financeTask = Task::create([
             'team_id' => $team->id,
             'title' => 'Finance task',
             'division' => 'Finance',
-            'status' => 'In Progress',
+            'status' => 'Done',
             'created_by' => $owner->id,
+            'approval_status' => 'Pending',
         ]);
         $creativeAsset = Asset::create([
             'team_id' => $team->id,
@@ -450,6 +726,17 @@ class DynamicAppFlowsTest extends TestCase
             'team_code' => 'KRU-APPROVAL-001',
             'owner_id' => $owner->id,
         ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $assignee = User::factory()->create();
+        $general = Division::create([
+            'team_id' => $team->id,
+            'name' => 'General',
+            'slug' => 'general',
+        ]);
+        $team->members()->attach($assignee->id, [
+            'role' => 'member',
+            'division_id' => $general->id,
+        ]);
         $headers = ['X-Project-ID' => (string) $team->id];
         Sanctum::actingAs($owner);
 
@@ -467,8 +754,11 @@ class DynamicAppFlowsTest extends TestCase
 
         $this->postJson('/api/tasks', [
             'title' => 'Needs review',
+            'division' => 'General',
+            'assignee_id' => $assignee->id,
         ], $headers)->assertCreated()
-            ->assertJsonPath('data.approval_status', 'Pending');
+            ->assertJsonPath('data.status', 'Assigned')
+            ->assertJsonPath('data.approval_status', 'Not Submitted');
     }
 
     public function test_assignee_can_update_only_their_task_status(): void
@@ -481,12 +771,20 @@ class DynamicAppFlowsTest extends TestCase
             'owner_id' => $owner->id,
         ]);
         $team->members()->attach($owner->id, ['role' => 'owner']);
-        $team->members()->attach($assignee->id, ['role' => 'member']);
+        $division = Division::create([
+            'team_id' => $team->id,
+            'name' => 'General',
+            'slug' => 'general',
+        ]);
+        $team->members()->attach($assignee->id, [
+            'role' => 'member',
+            'division_id' => $division->id,
+        ]);
         $task = Task::create([
             'team_id' => $team->id,
             'title' => 'Assigned work',
             'division' => 'General',
-            'status' => 'In Progress',
+            'status' => 'Assigned',
             'created_by' => $owner->id,
             'assignee_id' => $assignee->id,
         ]);
@@ -494,15 +792,242 @@ class DynamicAppFlowsTest extends TestCase
         $headers = ['X-Project-ID' => (string) $team->id];
 
         $this->putJson('/api/tasks/' . $task->id, [
-            'status' => 'Review',
+            'status' => 'On Progress',
         ], $headers)->assertOk();
         $this->assertDatabaseHas('tasks', [
             'id' => $task->id,
-            'status' => 'Review',
+            'status' => 'On Progress',
         ]);
+
+        $this->putJson('/api/tasks/' . $task->id, [
+            'status' => 'Done',
+        ], $headers)->assertUnprocessable();
+        $this->putJson('/api/tasks/' . $task->id, [
+            'status' => 'On Progress',
+        ], $headers)->assertUnprocessable();
 
         $this->putJson('/api/tasks/' . $task->id, [
             'title' => 'Unauthorized title change',
         ], $headers)->assertForbidden();
+    }
+
+    public function test_task_creation_is_limited_to_project_owner_and_task_division_lead(): void
+    {
+        $owner = User::factory()->create();
+        $divisionLead = User::factory()->create();
+        $projectLead = User::factory()->create();
+        $designMember = User::factory()->create();
+        $financeMember = User::factory()->create();
+        $team = Team::create([
+            'name' => 'Task Creation Project',
+            'team_code' => 'KRU-TASK-CREATE-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $design = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Design',
+            'slug' => 'design',
+        ]);
+        $finance = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Finance',
+            'slug' => 'finance',
+        ]);
+        $team->members()->attach($divisionLead->id, [
+            'role' => 'member',
+            'division_role' => 'division_lead',
+            'division_id' => $design->id,
+        ]);
+        $team->members()->attach($projectLead->id, ['role' => 'project_lead']);
+        $team->members()->attach($designMember->id, [
+            'role' => 'member',
+            'division_id' => $design->id,
+        ]);
+        $team->members()->attach($financeMember->id, [
+            'role' => 'member',
+            'division_id' => $finance->id,
+        ]);
+        $headers = ['X-Project-ID' => (string) $team->id];
+        $taskPayload = [
+            'title' => 'Prepare design assets',
+            'division' => 'Design',
+            'assignee_id' => $designMember->id,
+        ];
+
+        Sanctum::actingAs($divisionLead);
+        $this->postJson('/api/tasks', $taskPayload, $headers)
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'Assigned')
+            ->assertJsonPath('data.approval_status', 'Not Submitted');
+        $this->postJson('/api/tasks', [
+            ...$taskPayload,
+            'division' => 'Finance',
+            'assignee_id' => $financeMember->id,
+        ], $headers)->assertForbidden();
+
+        Sanctum::actingAs($projectLead);
+        $this->postJson('/api/tasks', $taskPayload, $headers)->assertForbidden();
+
+        Sanctum::actingAs($designMember);
+        $this->postJson('/api/tasks', $taskPayload, $headers)->assertForbidden();
+
+        Sanctum::actingAs($owner);
+        $this->postJson('/api/tasks', [
+            ...$taskPayload,
+            'division' => 'Finance',
+            'assignee_id' => $financeMember->id,
+        ], $headers)->assertCreated();
+        $this->postJson('/api/tasks', [
+            ...$taskPayload,
+            'assignee_id' => $financeMember->id,
+        ], $headers)->assertUnprocessable();
+    }
+
+    public function test_assignee_must_submit_a_summary_and_file_before_approval(): void
+    {
+        Storage::fake('local');
+        $owner = User::factory()->create();
+        $divisionLead = User::factory()->create();
+        $assignee = User::factory()->create();
+        $team = Team::create([
+            'name' => 'Task Submission Project',
+            'team_code' => 'KRU-TASK-SUBMIT-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $division = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Design',
+            'slug' => 'design',
+        ]);
+        $team->members()->attach($divisionLead->id, [
+            'role' => 'member',
+            'division_role' => 'division_lead',
+            'division_id' => $division->id,
+        ]);
+        $team->members()->attach($assignee->id, [
+            'role' => 'member',
+            'division_id' => $division->id,
+        ]);
+        $task = Task::create([
+            'team_id' => $team->id,
+            'title' => 'Prepare design assets',
+            'division' => 'Design',
+            'status' => 'Assigned',
+            'created_by' => $owner->id,
+            'assignee_id' => $assignee->id,
+            'approval_status' => 'Not Submitted',
+        ]);
+        $headers = ['X-Project-ID' => (string) $team->id];
+        Sanctum::actingAs($assignee);
+
+        $this->putJson('/api/tasks/'.$task->id, [
+            'status' => 'On Progress',
+        ], $headers)->assertOk();
+        $this->post('/api/tasks/'.$task->id.'/submit', [
+            'submission_note' => 'Finished the requested designs.',
+        ], $headers + ['Accept' => 'application/json'])->assertUnprocessable();
+
+        $this->post('/api/tasks/'.$task->id.'/submit', [
+            'submission_note' => 'Finished the requested designs.',
+            'submission_file' => UploadedFile::fake()->create(
+                'design.pdf',
+                5,
+                'application/pdf',
+            ),
+        ], $headers + ['Accept' => 'application/json'])->assertOk()
+            ->assertJsonPath('data.status', 'Done')
+            ->assertJsonPath('data.approval_status', 'Pending')
+            ->assertJsonPath('data.submission_note', 'Finished the requested designs.');
+
+        $savedTask = $task->fresh();
+        $this->assertNotNull($savedTask->submission_file_path);
+        Storage::disk('local')->assertExists($savedTask->submission_file_path);
+        $this->get('/api/tasks/'.$task->id.'/submission-file', $headers)
+            ->assertOk()
+            ->assertHeader('content-disposition');
+        $this->putJson('/api/tasks/'.$task->id, [
+            'status' => 'On Progress',
+        ], $headers)->assertUnprocessable();
+    }
+
+    public function test_task_requires_approval_from_both_roles_and_rejection_reopens_it(): void
+    {
+        Storage::fake('local');
+        $owner = User::factory()->create();
+        $divisionLead = User::factory()->create();
+        $assignee = User::factory()->create();
+        $team = Team::create([
+            'name' => 'Task Approval Workflow',
+            'team_code' => 'KRU-TASK-APPROVE-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $division = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Design',
+            'slug' => 'design',
+        ]);
+        $team->members()->attach($divisionLead->id, [
+            'role' => 'member',
+            'division_role' => 'division_lead',
+            'division_id' => $division->id,
+        ]);
+        $team->members()->attach($assignee->id, [
+            'role' => 'member',
+            'division_id' => $division->id,
+        ]);
+        $task = Task::create([
+            'team_id' => $team->id,
+            'title' => 'Prepare design assets',
+            'division' => 'Design',
+            'status' => 'Done',
+            'created_by' => $owner->id,
+            'assignee_id' => $assignee->id,
+            'approval_status' => 'Pending',
+        ]);
+        $headers = ['X-Project-ID' => (string) $team->id];
+
+        Sanctum::actingAs($owner);
+        $this->patchJson('/api/tasks/'.$task->id.'/approve', [
+            'approval_status' => 'Approved',
+        ], $headers)->assertOk()
+            ->assertJsonPath('data.approval_status', 'Pending');
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'owner_approved_by' => $owner->id,
+            'division_approved_by' => null,
+        ]);
+
+        Sanctum::actingAs($divisionLead);
+        $this->patchJson('/api/tasks/'.$task->id.'/approve', [
+            'approval_status' => 'Approved',
+        ], $headers)->assertOk()
+            ->assertJsonPath('data.approval_status', 'Approved');
+
+        $task->refresh()->update([
+            'status' => 'Done',
+            'approval_status' => 'Pending',
+            'owner_approved_by' => null,
+            'division_approved_by' => null,
+        ]);
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'Done',
+            'approval_status' => 'Pending',
+        ]);
+        Sanctum::actingAs($owner);
+        $this->patchJson('/api/tasks/'.$task->id.'/approve', [
+            'approval_status' => 'Rejected',
+        ], $headers)->assertOk()
+            ->assertJsonPath('data.status', 'On Progress')
+            ->assertJsonPath('data.approval_status', 'Rejected');
+        $this->assertDatabaseHas('tasks', [
+            'id' => $task->id,
+            'status' => 'On Progress',
+            'owner_approved_by' => null,
+            'division_approved_by' => null,
+        ]);
     }
 }

@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../services/app_language.dart';
 import '../../services/api_service.dart';
 import '../../services/project_state.dart';
 import '../../widgets/user_greeting_header.dart';
+import '../../widgets/kruhub_visuals.dart';
 
 class AssetsScreen extends StatefulWidget {
   const AssetsScreen({super.key});
@@ -25,6 +27,9 @@ class _AssetsScreenState extends State<AssetsScreen> {
   String? _selectedApprovalStatus;
   String _searchQuery = '';
   final ImagePicker _picker = ImagePicker();
+
+  String _text(String english, String indonesian) =>
+      AppLanguage.text(context, english, indonesian);
 
   @override
   void initState() {
@@ -104,7 +109,9 @@ class _AssetsScreenState extends State<AssetsScreen> {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal memuat aset: $e'),
+            content: Text(
+              '${_text('Unable to load assets', 'Gagal memuat aset')}: $e',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -140,8 +147,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Filter Aset',
+                Text(
+                  _text('Filter assets', 'Filter aset'),
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 20,
@@ -152,8 +159,11 @@ class _AssetsScreenState extends State<AssetsScreen> {
                 TextField(
                   controller: searchController,
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Cari nama, kategori, atau lokasi',
+                  decoration: InputDecoration(
+                    labelText: _text(
+                      'Search name, category, or location',
+                      'Cari nama, kategori, atau lokasi',
+                    ),
                     labelStyle: TextStyle(color: Colors.grey),
                     prefixIcon: Icon(Icons.search, color: Colors.grey),
                   ),
@@ -162,8 +172,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                 TextField(
                   controller: divisionController,
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Divisi',
+                  decoration: InputDecoration(
+                    labelText: _text('Division', 'Divisi'),
                     labelStyle: TextStyle(color: Colors.grey),
                   ),
                 ),
@@ -172,18 +182,22 @@ class _AssetsScreenState extends State<AssetsScreen> {
                   initialValue: tempStatus,
                   dropdownColor: const Color(0xFF1B1B1D),
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Status aset',
+                  decoration: InputDecoration(
+                    labelText: _text('Asset status', 'Status aset'),
                     labelStyle: TextStyle(color: Colors.grey),
                   ),
-                  items: ['Semua Status', 'Available', 'In Use', 'Maintenance']
-                      .map(
-                        (value) => DropdownMenuItem<String>(
-                          value: value == 'Semua Status' ? null : value,
-                          child: Text(value),
-                        ),
-                      )
-                      .toList(),
+                  items: [
+                    DropdownMenuItem<String>(
+                      value: null,
+                      child: Text(_text('All statuses', 'Semua status')),
+                    ),
+                    ...['Available', 'In Use', 'Maintenance'].map(
+                      (value) => DropdownMenuItem<String>(
+                        value: value,
+                        child: Text(_assetStatusLabel(value)),
+                      ),
+                    ),
+                  ],
                   onChanged: (value) => setSheetState(() => tempStatus = value),
                 ),
                 const SizedBox(height: 12),
@@ -191,18 +205,24 @@ class _AssetsScreenState extends State<AssetsScreen> {
                   initialValue: tempApprovalStatus,
                   dropdownColor: const Color(0xFF1B1B1D),
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Status approval',
+                  decoration: InputDecoration(
+                    labelText: _text('Approval status', 'Status persetujuan'),
                     labelStyle: TextStyle(color: Colors.grey),
                   ),
-                  items: ['Semua Approval', 'Pending', 'Approved', 'Rejected']
-                      .map(
-                        (value) => DropdownMenuItem<String>(
-                          value: value == 'Semua Approval' ? null : value,
-                          child: Text(value),
-                        ),
-                      )
-                      .toList(),
+                  items: [
+                    DropdownMenuItem<String>(
+                      value: null,
+                      child: Text(
+                        _text('All approval statuses', 'Semua persetujuan'),
+                      ),
+                    ),
+                    ...['Pending', 'Approved', 'Rejected'].map(
+                      (value) => DropdownMenuItem<String>(
+                        value: value,
+                        child: Text(_approvalStatusLabel(value)),
+                      ),
+                    ),
+                  ],
                   onChanged: (value) =>
                       setSheetState(() => tempApprovalStatus = value),
                 ),
@@ -217,7 +237,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                           'approval_status': null,
                           'search': '',
                         }),
-                        child: const Text('Reset'),
+                        child: Text(_text('Reset', 'Atur ulang')),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -229,7 +249,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                           'approval_status': tempApprovalStatus,
                           'search': searchController.text.trim(),
                         }),
-                        child: const Text('Terapkan'),
+                        child: Text(_text('Apply', 'Terapkan')),
                       ),
                     ),
                   ],
@@ -285,8 +305,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
           builder: (context, setDialogState) {
             return AlertDialog(
               backgroundColor: const Color(0xFF1C1C1E),
-              title: const Text(
-                'Tambah Asset Baru',
+              title: Text(
+                _text('Add new asset', 'Tambah aset baru'),
                 style: TextStyle(color: Colors.white),
               ),
               content: SingleChildScrollView(
@@ -331,7 +351,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                                 },
                               ),
                               icon: const Icon(Icons.camera_alt_outlined),
-                              label: const Text('Kamera'),
+                              label: Text(_text('Camera', 'Kamera')),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -344,7 +364,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                                 },
                               ),
                               icon: const Icon(Icons.photo_library_outlined),
-                              label: const Text('Galeri'),
+                              label: Text(_text('Gallery', 'Galeri')),
                             ),
                           ),
                         ],
@@ -353,8 +373,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       TextField(
                         controller: nameController,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Nama Asset',
+                        decoration: InputDecoration(
+                          labelText: _text('Asset name', 'Nama aset'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
                       ),
@@ -362,8 +382,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       TextField(
                         controller: categoryController,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Kategori',
+                        decoration: InputDecoration(
+                          labelText: _text('Category', 'Kategori'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
                       ),
@@ -371,8 +391,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       TextField(
                         controller: locationController,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Lokasi',
+                        decoration: InputDecoration(
+                          labelText: _text('Location', 'Lokasi'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
                       ),
@@ -380,8 +400,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       TextField(
                         controller: divisionController,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Divisi',
+                        decoration: InputDecoration(
+                          labelText: _text('Division', 'Divisi'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
                       ),
@@ -390,22 +410,22 @@ class _AssetsScreenState extends State<AssetsScreen> {
                         initialValue: status,
                         dropdownColor: const Color(0xFF1C1C1E),
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Status',
+                        decoration: InputDecoration(
+                          labelText: _text('Status', 'Status'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
-                        items: const [
+                        items: [
                           DropdownMenuItem(
                             value: 'Available',
-                            child: Text('Available'),
+                            child: Text(_assetStatusLabel('Available')),
                           ),
                           DropdownMenuItem(
                             value: 'In Use',
-                            child: Text('In Use'),
+                            child: Text(_assetStatusLabel('In Use')),
                           ),
                           DropdownMenuItem(
                             value: 'Maintenance',
-                            child: Text('Maintenance'),
+                            child: Text(_assetStatusLabel('Maintenance')),
                           ),
                         ],
                         onChanged: (value) =>
@@ -416,8 +436,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                         controller: descriptionController,
                         maxLines: 3,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Deskripsi',
+                        decoration: InputDecoration(
+                          labelText: _text('Description', 'Deskripsi'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
                       ),
@@ -428,14 +448,14 @@ class _AssetsScreenState extends State<AssetsScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context, false),
-                  child: const Text(
-                    'Batal',
+                  child: Text(
+                    _text('Cancel', 'Batal'),
                     style: TextStyle(color: Colors.grey),
                   ),
                 ),
                 ElevatedButton(
                   onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Simpan Asset'),
+                  child: Text(_text('Save asset', 'Simpan aset')),
                 ),
               ],
             );
@@ -455,8 +475,13 @@ class _AssetsScreenState extends State<AssetsScreen> {
     if (name.isEmpty || category.isEmpty || location.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Nama, kategori, dan lokasi wajib diisi.'),
+          SnackBar(
+            content: Text(
+              _text(
+                'Name, category, and location are required.',
+                'Nama, kategori, dan lokasi wajib diisi.',
+              ),
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -478,8 +503,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
 
     if (result['success'] == true) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Asset berhasil dibuat.'),
+        SnackBar(
+          content: Text(_text('Asset created.', 'Aset berhasil dibuat.')),
           backgroundColor: Colors.green,
         ),
       );
@@ -487,12 +512,29 @@ class _AssetsScreenState extends State<AssetsScreen> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result['message'] ?? 'Gagal membuat asset'),
+          content: Text(
+            result['message'] ??
+                _text('Unable to create the asset.', 'Gagal membuat aset.'),
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
     }
   }
+
+  String _assetStatusLabel(String status) => switch (status) {
+    'Available' => _text('Available', 'Tersedia'),
+    'In Use' => _text('In Use', 'Digunakan'),
+    'Maintenance' => _text('Maintenance', 'Dalam perbaikan'),
+    _ => status,
+  };
+
+  String _approvalStatusLabel(String status) => switch (status) {
+    'Pending' => _text('Pending', 'Menunggu'),
+    'Approved' => _text('Approved', 'Disetujui'),
+    'Rejected' => _text('Rejected', 'Ditolak'),
+    _ => status,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -500,11 +542,14 @@ class _AssetsScreenState extends State<AssetsScreen> {
       valueListenable: ProjectState.activeProjectIdNotifier,
       builder: (context, activeId, child) {
         if (activeId == null) {
-          return const Scaffold(
+          return Scaffold(
             backgroundColor: Color(0xFF0F0F10),
             body: Center(
               child: Text(
-                "Silakan pilih atau buat project terlebih dahulu di menu Home.",
+                _text(
+                  'Select or create a project from Home first.',
+                  'Pilih atau buat project dari menu Home terlebih dahulu.',
+                ),
                 style: TextStyle(color: Colors.grey),
               ),
             ),
@@ -519,7 +564,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                   backgroundColor: Colors.white,
                   foregroundColor: Colors.black,
                   icon: const Icon(Icons.add_a_photo_outlined),
-                  label: const Text('Tambah Asset'),
+                  label: Text(_text('Add asset', 'Tambah aset')),
                 )
               : null,
           body: SafeArea(
@@ -536,7 +581,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       Expanded(
                         child: _buildMiniStat(
                           '${_assets.length}',
-                          'Total Assets',
+                          _text('Total Assets', 'Total aset'),
                           Icons.view_in_ar,
                           const Color(0xFF2C2C2E),
                           Colors.white,
@@ -547,7 +592,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       Expanded(
                         child: _buildMiniStat(
                           '${_assets.where((a) => a['status'] == 'Maintenance').length}',
-                          'In Maintenance',
+                          _text('In Maintenance', 'Dalam perbaikan'),
                           Icons.build_rounded,
                           const Color(0xFFFDE8D0),
                           const Color(0xFFE67E22),
@@ -558,7 +603,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       Expanded(
                         child: _buildMiniStat(
                           '${_assets.where((a) => a['status'] == 'Available').length}',
-                          'Available',
+                          _assetStatusLabel('Available'),
                           Icons.check_circle,
                           const Color(0xFFD4F4E2),
                           const Color(0xFF2ECC71),
@@ -572,8 +617,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'All Assets',
+                      Text(
+                        _text('All Assets', 'Semua aset'),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -583,7 +628,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
                       TextButton.icon(
                         onPressed: _openFilterSheet,
                         icon: const Icon(Icons.filter_list, size: 18),
-                        label: const Text('Filter'),
+                        label: Text(_text('Filter', 'Filter')),
                         style: TextButton.styleFrom(
                           foregroundColor: Colors.grey,
                         ),
@@ -600,15 +645,29 @@ class _AssetsScreenState extends State<AssetsScreen> {
                         spacing: 8,
                         children: [
                           if (_selectedDivision != null)
-                            Chip(label: Text('Divisi: $_selectedDivision')),
+                            Chip(
+                              label: Text(
+                                '${_text('Division', 'Divisi')}: $_selectedDivision',
+                              ),
+                            ),
                           if (_selectedStatus != null)
-                            Chip(label: Text('Status: $_selectedStatus')),
+                            Chip(
+                              label: Text(
+                                '${_text('Status', 'Status')}: ${_assetStatusLabel(_selectedStatus!)}',
+                              ),
+                            ),
                           if (_selectedApprovalStatus != null)
                             Chip(
-                              label: Text('Approval: $_selectedApprovalStatus'),
+                              label: Text(
+                                '${_text('Approval', 'Persetujuan')}: ${_approvalStatusLabel(_selectedApprovalStatus!)}',
+                              ),
                             ),
                           if (_searchQuery.isNotEmpty)
-                            Chip(label: Text('Cari: $_searchQuery')),
+                            Chip(
+                              label: Text(
+                                '${_text('Search', 'Cari')}: $_searchQuery',
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -628,11 +687,14 @@ class _AssetsScreenState extends State<AssetsScreen> {
                                 ? ListView(
                                     physics:
                                         const AlwaysScrollableScrollPhysics(),
-                                    children: const [
+                                    children: [
                                       SizedBox(height: 100),
                                       Center(
                                         child: Text(
-                                          'Belum ada aset terdaftar di project ini',
+                                          _text(
+                                            'No assets have been added to this project.',
+                                            'Belum ada aset terdaftar di project ini.',
+                                          ),
                                           style: TextStyle(color: Colors.grey),
                                         ),
                                       ),
@@ -657,12 +719,8 @@ class _AssetsScreenState extends State<AssetsScreen> {
                                           bottom: 12,
                                         ),
                                         padding: const EdgeInsets.all(16),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF1C1C1E),
-                                          borderRadius: BorderRadius.circular(
-                                            20,
-                                          ),
-                                        ),
+                                        decoration:
+                                            KruHubVisuals.cardDecoration(),
                                         child: Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
@@ -751,10 +809,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
   ) {
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: KruHubVisuals.cardDecoration(radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -806,7 +861,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(
-        status,
+        _assetStatusLabel(status),
         style: TextStyle(
           color: text,
           fontSize: 12,

@@ -38,3 +38,13 @@ Hasilnya tersedia di
 `10.0.2.2` pada Android Emulator; untuk perangkat fisik, sertakan
 `--dart-define=API_BASE_URL=http://<IP-komputer>:8000/api` saat build. APK
 debug hanya untuk pengujian lokal, bukan distribusi publik.
+
+### Smart Tools
+
+Pengingat task dijadwalkan sebagai notifikasi lokal di perangkat yang membuatnya;
+pengingat dapat dibatalkan dari daftar pada halaman Smart Tools dan tidak
+disinkronkan ke perangkat lain. Izin notifikasi harus aktif.
+
+Checkpoint lokasi hanya dibagikan saat pengguna menekan **Bagikan** setelah
+mengaktifkan izin berbagi lokasi di profil. Aplikasi tidak mengirim lokasi di
+latar belakang; checkpoint terbaru dapat dihapus dari halaman Smart Tools.

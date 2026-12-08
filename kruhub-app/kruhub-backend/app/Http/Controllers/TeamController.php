@@ -67,10 +67,44 @@ class TeamController extends Controller
             'location' => 'sometimes|nullable|string|max:255',
             'objective' => 'sometimes|nullable|string',
             'scope' => 'sometimes|nullable|string',
+            'new_divisions' => 'sometimes|array|max:30',
+            'new_divisions.*' => 'required|string|max:255|distinct',
         ]);
 
-        $team->fill($validated);
-        $team->save();
+        $newDivisions = $validated['new_divisions'] ?? [];
+        unset($validated['new_divisions']);
+
+        DB::transaction(function () use ($team, $validated, $newDivisions) {
+            $team->fill($validated);
+            $team->save();
+
+            $existingNames = $team->divisions()
+                ->pluck('name')
+                ->map(fn (string $name) => Str::lower(trim($name)))
+                ->all();
+
+            foreach ($newDivisions as $divisionName) {
+                $divisionName = trim($divisionName);
+                $normalizedName = Str::lower($divisionName);
+                if (in_array($normalizedName, $existingNames, true)) {
+                    continue;
+                }
+
+                $slugBase = Str::slug($divisionName) ?: 'division';
+                $slug = $slugBase;
+                $suffix = 2;
+                while ($team->divisions()->where('slug', $slug)->exists()) {
+                    $slug = $slugBase . '-' . $suffix;
+                    $suffix++;
+                }
+
+                $team->divisions()->create([
+                    'name' => $divisionName,
+                    'slug' => $slug,
+                ]);
+                $existingNames[] = $normalizedName;
+            }
+        });
 
         return response()->json([
             'message' => 'Setting project berhasil diperbarui.',
@@ -372,6 +406,136 @@ class TeamController extends Controller
         }));
     }
 
+    public function locationCheckpoints(Request $request)
+    {
+        $team = Team::findOrFail($request->header('X-Project-ID'));
+        $currentUser = $request->user();
+        $membership = $team->members()
+            ->where('users.id', $currentUser->id)
+            ->first();
+
+        if (!$membership) {
+            return response()->json(['message' => 'Anda bukan anggota project ini.'], 403);
+        }
+
+        $query = DB::table('team_location_checkpoints')
+            ->join('users', 'users.id', '=', 'team_location_checkpoints.user_id')
+            ->join('team_user', function ($join) use ($team) {
+                $join->on('team_user.user_id', '=', 'team_location_checkpoints.user_id')
+                    ->where('team_user.team_id', '=', $team->id);
+            })
+            ->leftJoin('divisions', 'divisions.id', '=', 'team_location_checkpoints.division_id')
+            ->where('team_location_checkpoints.team_id', $team->id);
+
+        if (!$team->canManageMembers($currentUser)) {
+            if (($membership->pivot->division_role ?? null) === 'division_lead' &&
+                $membership->pivot->division_id !== null) {
+                $query->where('team_user.division_id', $membership->pivot->division_id)
+                    ->where(
+                        'team_location_checkpoints.division_id',
+                        $membership->pivot->division_id,
+                    );
+            } else {
+                $query->where('team_location_checkpoints.user_id', $currentUser->id);
+            }
+        }
+
+        return response()->json($query
+            ->select([
+                'team_location_checkpoints.user_id',
+                'users.name',
+                'divisions.name as division',
+                'team_location_checkpoints.latitude',
+                'team_location_checkpoints.longitude',
+                'team_location_checkpoints.recorded_at',
+            ])
+            ->orderByDesc('team_location_checkpoints.recorded_at')
+            ->get());
+    }
+
+    public function storeLocationCheckpoint(Request $request)
+    {
+        $team = Team::findOrFail($request->header('X-Project-ID'));
+        $currentUser = $request->user();
+        $membership = $team->members()
+            ->where('users.id', $currentUser->id)
+            ->first();
+
+        if (!$membership) {
+            return response()->json(['message' => 'Anda bukan anggota project ini.'], 403);
+        }
+
+        if (($currentUser->preferences['location_tracking'] ?? false) !== true) {
+            return response()->json([
+                'message' => 'Izinkan berbagi lokasi project melalui pengaturan profil terlebih dahulu.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'latitude' => 'required|numeric|between:-90,90',
+            'longitude' => 'required|numeric|between:-180,180',
+        ]);
+        $now = now();
+        $existingCheckpoint = DB::table('team_location_checkpoints')
+            ->where('team_id', $team->id)
+            ->where('user_id', $currentUser->id)
+            ->first(['created_at']);
+
+        DB::table('team_location_checkpoints')->updateOrInsert(
+            [
+                'team_id' => $team->id,
+                'user_id' => $currentUser->id,
+            ],
+            [
+                'division_id' => $membership->pivot->division_id,
+                'latitude' => $validated['latitude'],
+                'longitude' => $validated['longitude'],
+                'recorded_at' => $now,
+                'created_at' => $existingCheckpoint?->created_at ?? $now,
+                'updated_at' => $now,
+            ],
+        );
+
+        $checkpoint = DB::table('team_location_checkpoints')
+            ->join('users', 'users.id', '=', 'team_location_checkpoints.user_id')
+            ->leftJoin('divisions', 'divisions.id', '=', 'team_location_checkpoints.division_id')
+            ->where('team_location_checkpoints.team_id', $team->id)
+            ->where('team_location_checkpoints.user_id', $currentUser->id)
+            ->first([
+                'team_location_checkpoints.user_id',
+                'users.name',
+                'divisions.name as division',
+                'team_location_checkpoints.latitude',
+                'team_location_checkpoints.longitude',
+                'team_location_checkpoints.recorded_at',
+            ]);
+
+        return response()->json([
+            'message' => 'Checkpoint lokasi berhasil dibagikan.',
+            'data' => $checkpoint,
+        ]);
+    }
+
+    public function deleteLocationCheckpoint(Request $request)
+    {
+        $team = Team::findOrFail($request->header('X-Project-ID'));
+        $currentUser = $request->user();
+        $isMember = $team->members()
+            ->where('users.id', $currentUser->id)
+            ->exists();
+
+        if (!$isMember) {
+            return response()->json(['message' => 'Anda bukan anggota project ini.'], 403);
+        }
+
+        DB::table('team_location_checkpoints')
+            ->where('team_id', $team->id)
+            ->where('user_id', $currentUser->id)
+            ->delete();
+
+        return response()->json(['message' => 'Checkpoint lokasi Anda telah dihapus.']);
+    }
+
     public function updateMember(Request $request, $userId)
     {
         $teamId = $request->header('X-Project-ID');
@@ -388,7 +552,7 @@ class TeamController extends Controller
             'division_role' => 'sometimes|in:member,division_lead',
             'division' => 'sometimes|string|max:255',
             'division_id' => 'sometimes|nullable|exists:divisions,id',
-            'position' => 'sometimes|string|max:255',
+            'position' => 'sometimes|nullable|string|max:255',
         ]);
 
         if (!$team->canManageMembers($currentUser) &&
@@ -492,6 +656,15 @@ class TeamController extends Controller
                 $member->save();
             }
 
+            if ($member->pivot->division_id !== $pivotDivisionId ||
+                $member->pivot->role !== $projectRole ||
+                $member->pivot->division_role !== $divisionRole) {
+                DB::table('team_location_checkpoints')
+                    ->where('team_id', $team->id)
+                    ->where('user_id', $member->id)
+                    ->delete();
+            }
+
             $team->members()->updateExistingPivot($member->id, [
                 'role' => $projectRole,
                 'division_role' => $divisionRole,
@@ -520,6 +693,10 @@ class TeamController extends Controller
             return response()->json(['message' => 'Anda tidak dapat menghapus diri sendiri dari project'], 422);
         }
 
+        DB::table('team_location_checkpoints')
+            ->where('team_id', $team->id)
+            ->where('user_id', $userId)
+            ->delete();
         $team->members()->detach($userId);
 
         return response()->json(['message' => 'Anggota project berhasil dihapus.']);

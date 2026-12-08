@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../services/app_language.dart';
 import 'tabs/home_screen.dart';
 import 'tabs/tasks_screen.dart';
 import 'tabs/assets_screen.dart';
@@ -27,48 +29,64 @@ class _MainLayoutState extends State<MainLayout> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF0F0F10),
-      body: IndexedStack(
-        index: _currentIndex,
-        children: _screens,
-      ),
+      body: IndexedStack(index: _currentIndex, children: _screens),
       bottomNavigationBar: Theme(
         data: Theme.of(context).copyWith(
           canvasColor: const Color(0xFF0F0F10),
+          navigationBarTheme: NavigationBarThemeData(
+            backgroundColor: const Color(0xFF0F0F10),
+            indicatorColor: const Color(0xFF2C2C2E),
+            height: 76,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            labelTextStyle: WidgetStateProperty.resolveWith(
+              (states) => TextStyle(
+                color: states.contains(WidgetState.selected)
+                    ? Colors.white
+                    : Colors.grey,
+                fontSize: 11,
+                fontWeight: states.contains(WidgetState.selected)
+                    ? FontWeight.w600
+                    : FontWeight.normal,
+              ),
+            ),
+            iconTheme: WidgetStateProperty.resolveWith(
+              (states) => IconThemeData(
+                color: states.contains(WidgetState.selected)
+                    ? Colors.white
+                    : Colors.grey,
+              ),
+            ),
+          ),
         ),
-        child: BottomNavigationBar(
-          currentIndex: _currentIndex,
-          onTap: (index) => setState(() => _currentIndex = index),
-          backgroundColor: const Color(0xFF0F0F10),
-          selectedItemColor: Colors.white,
-          unselectedItemColor: Colors.grey,
-          type: BottomNavigationBarType.fixed,
-          selectedFontSize: 12,
-          unselectedFontSize: 12,
-          items: const [
-            BottomNavigationBarItem(
-              icon: Icon(Icons.home_outlined),
-              activeIcon: Icon(Icons.home),
-              label: 'Home',
+        child: NavigationBar(
+          selectedIndex: _currentIndex,
+          onDestinationSelected: (index) =>
+              setState(() => _currentIndex = index),
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.home_outlined),
+              selectedIcon: const Icon(Icons.home),
+              label: AppLanguage.text(context, 'Home', 'Beranda'),
             ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.playlist_add_check),
-              activeIcon: Icon(Icons.playlist_add_check_circle),
-              label: 'Tasks',
+            NavigationDestination(
+              icon: const Icon(Icons.playlist_add_check),
+              selectedIcon: const Icon(Icons.playlist_add_check_circle),
+              label: AppLanguage.text(context, 'Tasks', 'Tugas'),
             ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.view_in_ar_outlined),
-              activeIcon: Icon(Icons.view_in_ar),
-              label: 'Assets',
+            NavigationDestination(
+              icon: const Icon(Icons.view_in_ar_outlined),
+              selectedIcon: const Icon(Icons.view_in_ar),
+              label: AppLanguage.text(context, 'Assets', 'Aset'),
             ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.group_outlined),
-              activeIcon: Icon(Icons.group),
-              label: 'Team',
+            NavigationDestination(
+              icon: const Icon(Icons.group_outlined),
+              selectedIcon: const Icon(Icons.group),
+              label: AppLanguage.text(context, 'Team', 'Tim'),
             ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.person_outline),
-              activeIcon: Icon(Icons.person),
-              label: 'Profile',
+            NavigationDestination(
+              icon: const Icon(Icons.person_outline),
+              selectedIcon: const Icon(Icons.person),
+              label: AppLanguage.text(context, 'Profile', 'Profil'),
             ),
           ],
         ),

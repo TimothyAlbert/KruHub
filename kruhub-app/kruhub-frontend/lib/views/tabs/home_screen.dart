@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../services/app_language.dart';
 import '../../services/api_service.dart';
 import '../../services/project_state.dart';
 import '../../widgets/project_selector_header.dart';
 import '../../widgets/user_greeting_header.dart';
+import '../../widgets/kruhub_visuals.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -18,6 +20,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<dynamic> _userProjects = [];
   Map<String, dynamic>? _activeProject;
   bool _isLoading = true;
+
+  String _text(String english, String indonesian) =>
+      AppLanguage.text(context, english, indonesian);
 
   @override
   void initState() {
@@ -93,7 +98,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal memuat data beranda: $e'),
+            content: Text(
+              '${_text('Unable to load dashboard data', 'Gagal memuat data beranda')}: $e',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -234,10 +241,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     return Container(
                                       width: 220,
                                       padding: const EdgeInsets.all(16),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF1C1C1E),
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
+                                      decoration:
+                                          KruHubVisuals.cardDecoration(),
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -343,10 +348,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(20),
-      ),
+      decoration: KruHubVisuals.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

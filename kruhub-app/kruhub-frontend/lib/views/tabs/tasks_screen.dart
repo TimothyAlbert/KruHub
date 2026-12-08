@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../../services/app_language.dart';
+
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+
 import '../../services/api_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/project_state.dart';
 import '../../widgets/user_greeting_header.dart';
+import '../../widgets/kruhub_visuals.dart';
 
 class TasksScreen extends StatefulWidget {
   const TasksScreen({super.key});
@@ -14,10 +21,12 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> {
   List<dynamic> _tasks = [];
+  List<dynamic> _members = [];
   bool _isLoading = true;
   bool _canCreateTask = false;
   bool _canApproveTasks = false;
-  bool _canApproveAllDivisions = false;
+  bool _isProjectOwner = false;
+  bool _isDivisionLead = false;
   String? _currentUserDivision;
   String _defaultDivision = 'General';
   String? _selectedDivision;
@@ -26,17 +35,16 @@ class _TasksScreenState extends State<TasksScreen> {
   String _searchQuery = '';
 
   List<String> _divisionOptions = ['General'];
-  final List<String> _statusOptions = const [
-    'In Progress',
-    'Review',
-    'Blocked',
-    'Completed',
-  ];
+  final List<String> _statusOptions = const ['Assigned', 'On Progress', 'Done'];
   final List<String> _approvalOptions = const [
+    'Not Submitted',
     'Pending',
     'Approved',
     'Rejected',
   ];
+
+  String _text(String english, String indonesian) =>
+      AppLanguage.text(context, english, indonesian);
 
   @override
   void initState() {
@@ -64,10 +72,12 @@ class _TasksScreenState extends State<TasksScreen> {
       if (mounted) {
         setState(() {
           _tasks = [];
+          _members = [];
           _isLoading = false;
           _canCreateTask = false;
           _canApproveTasks = false;
-          _canApproveAllDivisions = false;
+          _isProjectOwner = false;
+          _isDivisionLead = false;
           _currentUserDivision = null;
           _divisionOptions = ['General'];
           _defaultDivision = 'General';
@@ -98,7 +108,7 @@ class _TasksScreenState extends State<TasksScreen> {
       }
 
       final member = selfMember.isNotEmpty ? selfMember.first : null;
-      final divisions = <String>{'General'};
+      final divisions = <String>{};
       final projectDivisions = project['divisions'];
       if (projectDivisions is List) {
         for (final division in projectDivisions) {
@@ -106,39 +116,38 @@ class _TasksScreenState extends State<TasksScreen> {
           if (name.isNotEmpty) divisions.add(name);
         }
       }
-      for (final task in tasks) {
-        final division = (task['division'] ?? '').toString().trim();
-        if (division.isNotEmpty) divisions.add(division);
-      }
+      final divisionOptions = divisions.toList()..sort();
       final role = (member?['role'] ?? member?['pivot']?['role'] ?? 'member')
           .toString()
           .toLowerCase();
+      final currentUserId = ApiService.currentUserId?.toString();
+      final isProjectOwner =
+          role == 'owner' ||
+          (currentUserId != null &&
+              project['owner_id']?.toString() == currentUserId);
       final divisionRole =
           (member?['division_role'] ?? member?['pivot']?['division_role'] ?? '')
               .toString()
               .toLowerCase();
-      final canManage =
-          member?['can_manage_members'] == true ||
-          member?['can_manage_this_member'] == true;
-      final canManageAllDivisions =
-          role == 'owner' ||
-          role == 'project_lead' ||
-          member?['can_manage_members'] == true;
+      final isDivisionLead = divisionRole == 'division_lead';
+      final currentUserDivision = member?['division']?.toString();
+      final canCreateTask = isProjectOwner
+          ? divisionOptions.isNotEmpty
+          : isDivisionLead && divisionOptions.contains(currentUserDivision);
 
       if (mounted) {
         setState(() {
           _tasks = tasks;
-          _divisionOptions = divisions.toList()..sort();
-          _defaultDivision = (member?['division'] ?? 'General').toString();
-          _currentUserDivision = member?['division']?.toString();
-          _canCreateTask =
-              role == 'owner' ||
-              role == 'project_lead' ||
-              divisionRole == 'division_lead' ||
-              canManage;
-          _canApproveTasks =
-              canManageAllDivisions || divisionRole == 'division_lead';
-          _canApproveAllDivisions = canManageAllDivisions;
+          _members = members;
+          _divisionOptions = divisionOptions;
+          _defaultDivision = isProjectOwner
+              ? (divisionOptions.isEmpty ? '' : divisionOptions.first)
+              : (currentUserDivision ?? '');
+          _currentUserDivision = currentUserDivision;
+          _isProjectOwner = isProjectOwner;
+          _isDivisionLead = isDivisionLead;
+          _canCreateTask = canCreateTask;
+          _canApproveTasks = isProjectOwner || isDivisionLead;
           _isLoading = false;
         });
       }
@@ -147,7 +156,9 @@ class _TasksScreenState extends State<TasksScreen> {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal memuat tugas: $e'),
+            content: Text(
+              '${_text('Unable to load tasks', 'Gagal memuat tugas')}: $e',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -156,10 +167,64 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   bool _canApproveTask(Map<String, dynamic> task) {
-    if (!_canApproveTasks) return false;
-    if (_canApproveAllDivisions) return true;
-    return (task['division'] ?? 'General').toString() == _currentUserDivision;
+    if (!_canApproveTasks ||
+        task['status'] != 'Done' ||
+        task['approval_status'] != 'Pending') {
+      return false;
+    }
+
+    final isTaskDivisionLead =
+        _isDivisionLead &&
+        (task['division'] ?? 'General').toString() == _currentUserDivision;
+    final ownerApprovalPending =
+        task['owner_approved_by'] == null && _isProjectOwner;
+    final divisionApprovalPending =
+        task['division_approved_by'] == null && isTaskDivisionLead;
+    return ownerApprovalPending || divisionApprovalPending;
   }
+
+  String _approvalLabel(Map<String, dynamic> task) {
+    final approvalStatus = (task['approval_status'] ?? 'Not Submitted')
+        .toString();
+    if (approvalStatus == 'Rejected') {
+      return _text('Changes requested', 'Perlu diperbaiki');
+    }
+    if (approvalStatus == 'Approved') return _text('Approved', 'Disetujui');
+    if (approvalStatus != 'Pending') {
+      return _text('Not submitted', 'Belum dikirim');
+    }
+
+    final ownerApproved = task['owner_approved_by'] != null;
+    final divisionApproved = task['division_approved_by'] != null;
+    if (ownerApproved) {
+      return _text(
+        'Waiting for division lead',
+        'Menunggu persetujuan kepala divisi',
+      );
+    }
+    if (divisionApproved) {
+      return _text(
+        'Waiting for project owner',
+        'Menunggu persetujuan pemilik project',
+      );
+    }
+    return _text('Awaiting approval', 'Menunggu persetujuan');
+  }
+
+  String _statusLabel(String status) => switch (status) {
+    'Assigned' => _text('Assigned', 'Ditugaskan'),
+    'On Progress' => _text('On Progress', 'Sedang dikerjakan'),
+    'Done' => _text('Done', 'Selesai'),
+    _ => status,
+  };
+
+  String _approvalStatusLabel(String status) => switch (status) {
+    'Not Submitted' => _text('Not Submitted', 'Belum dikirim'),
+    'Pending' => _text('Pending', 'Menunggu'),
+    'Approved' => _text('Approved', 'Disetujui'),
+    'Rejected' => _text('Rejected', 'Ditolak'),
+    _ => status,
+  };
 
   Future<void> _updateTaskStatus(
     Map<String, dynamic> task,
@@ -171,13 +236,21 @@ class _TasksScreenState extends State<TasksScreen> {
     if (!mounted) return;
     if (result['success'] == true) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Status task berhasil diperbarui.')),
+        SnackBar(
+          content: Text(_text('Task marked as On Progress.', 'Tugas dimulai.')),
+        ),
       );
       await _fetchTasks();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result['message'] ?? 'Gagal memperbarui status task.'),
+          content: Text(
+            result['message'] ??
+                _text(
+                  'Unable to update task status.',
+                  'Gagal memperbarui status tugas.',
+                ),
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -187,10 +260,11 @@ class _TasksScreenState extends State<TasksScreen> {
   Future<void> _openCreateTaskSheet() async {
     final formKey = GlobalKey<FormState>();
     final titleController = TextEditingController();
-    final divisionController = TextEditingController(text: _defaultDivision);
-    final statusController = TextEditingController(text: 'In Progress');
     final deadlineController = TextEditingController();
-    final assigneeController = TextEditingController();
+    var selectedDivision = _isProjectOwner
+        ? _defaultDivision
+        : (_currentUserDivision ?? _defaultDivision);
+    String? selectedAssigneeId;
 
     final result = await showModalBottomSheet<bool>(
       context: context,
@@ -204,41 +278,49 @@ class _TasksScreenState extends State<TasksScreen> {
 
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            final eligibleMembers = _members
+                .where((member) {
+                  final memberDivision =
+                      (member['division'] ??
+                              member['pivot']?['division'] ??
+                              'General')
+                          .toString();
+                  return memberDivision == selectedDivision;
+                })
+                .where((member) => member['id'] != null)
+                .toList();
+
             Future<void> submit() async {
               if (!formKey.currentState!.validate()) return;
+              final assigneeId = int.tryParse(selectedAssigneeId ?? '');
+              if (assigneeId == null) return;
 
               setSheetState(() => isSaving = true);
 
               final response = await ApiService.createTask(
                 title: titleController.text.trim(),
-                division: divisionController.text.trim().isNotEmpty
-                    ? divisionController.text.trim()
-                    : 'General',
-                status: statusController.text.trim(),
+                division: selectedDivision,
                 deadlineDate: deadlineController.text.trim().isNotEmpty
                     ? deadlineController.text.trim()
                     : null,
-                assigneeId: assigneeController.text.trim().isNotEmpty
-                    ? int.tryParse(assigneeController.text.trim())
-                    : null,
+                assigneeId: assigneeId,
               );
 
-              if (!mounted) return;
-              setSheetState(() => isSaving = false);
+              if (!mounted || !context.mounted) return;
 
               if (response['success'] == true) {
-                if (context.mounted) Navigator.pop(context, true);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Tugas berhasil dibuat'),
-                    backgroundColor: Colors.green,
-                  ),
-                );
-                await _fetchTasks();
+                Navigator.pop(context, true);
               } else {
+                setSheetState(() => isSaving = false);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(response['message'] ?? 'Gagal membuat tugas'),
+                    content: Text(
+                      response['message'] ??
+                          _text(
+                            'Unable to create task.',
+                            'Gagal membuat tugas.',
+                          ),
+                    ),
                     backgroundColor: Colors.redAccent,
                   ),
                 );
@@ -262,8 +344,8 @@ class _TasksScreenState extends State<TasksScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Tambah Tugas',
+                          Text(
+                            _text('Create task', 'Buat tugas'),
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -278,17 +360,90 @@ class _TasksScreenState extends State<TasksScreen> {
                       ),
                       const SizedBox(height: 12),
                       _buildTextField(
-                        'Judul Tugas',
+                        _text('Task title', 'Judul tugas'),
                         titleController,
                         required: true,
                       ),
-                      _buildTextField('Divisi', divisionController),
-                      _buildTextField('Status', statusController),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedDivision,
+                        dropdownColor: const Color(0xFF1B1B1D),
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          labelText: _text('Division', 'Divisi'),
+                          labelStyle: TextStyle(color: Colors.grey),
+                        ),
+                        items: _divisionOptions
+                            .map(
+                              (division) => DropdownMenuItem<String>(
+                                value: division,
+                                enabled:
+                                    _isProjectOwner ||
+                                    division == _currentUserDivision,
+                                child: Text(division),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setSheetState(() {
+                            selectedDivision = value;
+                            selectedAssigneeId = null;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue:
+                            eligibleMembers.any(
+                              (member) =>
+                                  member['id']?.toString() ==
+                                  selectedAssigneeId,
+                            )
+                            ? selectedAssigneeId
+                            : null,
+                        dropdownColor: const Color(0xFF1B1B1D),
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          labelText: _text('Assignee', 'Penanggung jawab'),
+                          labelStyle: TextStyle(color: Colors.grey),
+                        ),
+                        items: eligibleMembers
+                            .map(
+                              (member) => DropdownMenuItem<String>(
+                                value: member['id']?.toString(),
+                                child: Text(
+                                  '${member['name'] ?? 'Team member'}'
+                                  '${member['email'] == null ? '' : ' (${member['email']})'}',
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        validator: (value) => value == null
+                            ? _text(
+                                'Select an assignee from this division.',
+                                'Pilih penanggung jawab dari divisi ini.',
+                              )
+                            : null,
+                        onChanged: (value) =>
+                            setSheetState(() => selectedAssigneeId = value),
+                      ),
+                      const SizedBox(height: 12),
                       _buildTextField(
-                        'Deadline (YYYY-MM-DD)',
+                        _text(
+                          'Deadline (YYYY-MM-DD, optional)',
+                          'Tenggat (YYYY-MM-DD, opsional)',
+                        ),
                         deadlineController,
                       ),
-                      _buildTextField('Assignee ID', assigneeController),
+                      const SizedBox(height: 8),
+                      Text(
+                        _text(
+                          'New tasks start as Assigned. The assignee marks the task On Progress when they begin.',
+                          'Tugas baru berstatus Ditugaskan. Penanggung jawab menandai Sedang dikerjakan saat mulai.',
+                        ),
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
                       const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
@@ -304,7 +459,11 @@ class _TasksScreenState extends State<TasksScreen> {
                                   ),
                                 )
                               : const Icon(Icons.add_task_rounded),
-                          label: Text(isSaving ? 'Menyimpan...' : 'Buat Tugas'),
+                          label: Text(
+                            isSaving
+                                ? _text('Creating...', 'Membuat...')
+                                : _text('Create task', 'Buat tugas'),
+                          ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF2C2C2E),
                             foregroundColor: Colors.white,
@@ -322,12 +481,24 @@ class _TasksScreenState extends State<TasksScreen> {
       },
     );
 
+    titleController.dispose();
+    deadlineController.dispose();
+
     if (result == true) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _text('Task created and assigned.', 'Tugas dibuat dan ditugaskan.'),
+          ),
+        ),
+      );
       await _fetchTasks();
     }
   }
 
   Future<void> _openFilterSheet() async {
+    final searchController = TextEditingController(text: _searchQuery);
     final result = await showModalBottomSheet<Map<String, String?>>(
       context: context,
       isScrollControlled: true,
@@ -357,8 +528,8 @@ class _TasksScreenState extends State<TasksScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Filter Tugas',
+                      Text(
+                        _text('Filter tasks', 'Filter tugas'),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -373,81 +544,93 @@ class _TasksScreenState extends State<TasksScreen> {
                   ),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: TextEditingController(text: tempSearch),
+                    controller: searchController,
                     onChanged: (value) => tempSearch = value,
                     style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      labelText: 'Cari tugas',
+                    decoration: InputDecoration(
+                      labelText: _text('Search tasks', 'Cari tugas'),
                       labelStyle: TextStyle(color: Colors.grey),
                     ),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    value: tempDivision,
                     dropdownColor: const Color(0xFF1B1B1D),
                     style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      labelText: 'Divisi',
+                    decoration: InputDecoration(
+                      labelText: _text('Division', 'Divisi'),
                       labelStyle: TextStyle(color: Colors.grey),
                     ),
-                    items: ['Semua Divisi', ..._divisionOptions]
+                    initialValue: tempDivision ?? '__all__',
+                    items: ['__all__', ..._divisionOptions]
                         .map(
                           (value) => DropdownMenuItem<String>(
-                            value: value == 'Semua Divisi' ? null : value,
+                            value: value,
                             child: Text(
-                              value == 'Semua Divisi' ? 'Semua Divisi' : value,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) =>
-                        setSheetState(() => tempDivision = value),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: tempStatus,
-                    dropdownColor: const Color(0xFF1B1B1D),
-                    style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      labelText: 'Status',
-                      labelStyle: TextStyle(color: Colors.grey),
-                    ),
-                    items: ['Semua Status', ..._statusOptions]
-                        .map(
-                          (value) => DropdownMenuItem<String>(
-                            value: value == 'Semua Status' ? null : value,
-                            child: Text(
-                              value == 'Semua Status' ? 'Semua Status' : value,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) =>
-                        setSheetState(() => tempStatus = value),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: tempApprovalStatus,
-                    dropdownColor: const Color(0xFF1B1B1D),
-                    style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      labelText: 'Status Approval',
-                      labelStyle: TextStyle(color: Colors.grey),
-                    ),
-                    items: ['Semua Approval', ..._approvalOptions]
-                        .map(
-                          (value) => DropdownMenuItem<String>(
-                            value: value == 'Semua Approval' ? null : value,
-                            child: Text(
-                              value == 'Semua Approval'
-                                  ? 'Semua Approval'
+                              value == '__all__'
+                                  ? _text('All divisions', 'Semua divisi')
                                   : value,
                             ),
                           ),
                         )
                         .toList(),
-                    onChanged: (value) =>
-                        setSheetState(() => tempApprovalStatus = value),
+                    onChanged: (value) => setSheetState(
+                      () => tempDivision = value == '__all__' ? null : value,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    dropdownColor: const Color(0xFF1B1B1D),
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Task status', 'Status tugas'),
+                      labelStyle: TextStyle(color: Colors.grey),
+                    ),
+                    initialValue: tempStatus ?? '__all__',
+                    items: ['__all__', ..._statusOptions]
+                        .map(
+                          (value) => DropdownMenuItem<String>(
+                            value: value,
+                            child: Text(
+                              value == '__all__'
+                                  ? _text('All statuses', 'Semua status')
+                                  : _statusLabel(value),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) => setSheetState(
+                      () => tempStatus = value == '__all__' ? null : value,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    dropdownColor: const Color(0xFF1B1B1D),
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Approval status', 'Status persetujuan'),
+                      labelStyle: TextStyle(color: Colors.grey),
+                    ),
+                    initialValue: tempApprovalStatus ?? '__all__',
+                    items: ['__all__', ..._approvalOptions]
+                        .map(
+                          (value) => DropdownMenuItem<String>(
+                            value: value,
+                            child: Text(
+                              value == '__all__'
+                                  ? _text(
+                                      'All approval statuses',
+                                      'Semua status persetujuan',
+                                    )
+                                  : _approvalStatusLabel(value),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) => setSheetState(
+                      () => tempApprovalStatus = value == '__all__'
+                          ? null
+                          : value,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Row(
@@ -466,7 +649,7 @@ class _TasksScreenState extends State<TasksScreen> {
                               'search': '',
                             });
                           },
-                          child: const Text('Reset'),
+                          child: Text(_text('Reset', 'Atur ulang')),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -478,7 +661,7 @@ class _TasksScreenState extends State<TasksScreen> {
                             'approval_status': tempApprovalStatus,
                             'search': tempSearch,
                           }),
-                          child: const Text('Terapkan'),
+                          child: Text(_text('Apply', 'Terapkan')),
                         ),
                       ),
                     ],
@@ -491,6 +674,7 @@ class _TasksScreenState extends State<TasksScreen> {
       },
     );
 
+    searchController.dispose();
     if (result != null) {
       setState(() {
         _selectedDivision = result['division'];
@@ -516,22 +700,34 @@ class _TasksScreenState extends State<TasksScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Task ${approvalStatus == 'Approved' ? 'disetujui' : 'ditolak'}.',
+              approvalStatus == 'Approved'
+                  ? _text(
+                      'Your approval has been recorded.',
+                      'Persetujuan Anda telah dicatat.',
+                    )
+                  : _text(
+                      'The task was rejected and returned to On Progress.',
+                      'Tugas ditolak dan dikembalikan ke status Sedang dikerjakan.',
+                    ),
             ),
             backgroundColor: approvalStatus == 'Approved'
                 ? Colors.green
                 : Colors.orange,
           ),
         );
-        await NotificationService.show(
-          'Task ${approvalStatus == 'Approved' ? 'Disetujui' : 'Ditolak'}',
-          '${task['title'] ?? 'Task'} telah ${approvalStatus == 'Approved' ? 'disetujui' : 'ditolak'}.',
-        );
+        if (approvalStatus == 'Rejected') {
+          await NotificationService.show(
+            'Task changes requested',
+            '${task['title'] ?? 'Task'} was returned to On Progress.',
+          );
+        }
         await _fetchTasks();
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(result['message'] ?? 'Gagal mengubah approval task'),
+            content: Text(
+              result['message'] ?? 'Unable to update task approval.',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -540,7 +736,7 @@ class _TasksScreenState extends State<TasksScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal menghubungi server: $e'),
+            content: Text('Unable to contact the server: $e'),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -548,17 +744,281 @@ class _TasksScreenState extends State<TasksScreen> {
     }
   }
 
+  Future<void> _openSubmitTaskSheet(Map<String, dynamic> task) async {
+    final formKey = GlobalKey<FormState>();
+    final noteController = TextEditingController();
+    PlatformFile? selectedFile;
+    bool isSubmitting = false;
+    final taskId = int.tryParse(task['id']?.toString() ?? '');
+    if (taskId == null) return;
+
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF1B1B1D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          Future<void> submit() async {
+            if (!formKey.currentState!.validate() || selectedFile == null) {
+              return;
+            }
+            final fileBytes = await selectedFile!.readAsBytes();
+            if (!context.mounted) return;
+            if (fileBytes.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    _text(
+                      'Unable to read the selected file.',
+                      'File yang dipilih tidak dapat dibaca.',
+                    ),
+                  ),
+                ),
+              );
+              return;
+            }
+
+            setSheetState(() => isSubmitting = true);
+            final result = await ApiService.submitTask(
+              taskId: taskId,
+              submissionNote: noteController.text.trim(),
+              fileBytes: fileBytes,
+              fileName: selectedFile!.name,
+            );
+            if (!mounted || !sheetContext.mounted) return;
+            if (result['success'] == true) {
+              Navigator.pop(sheetContext, true);
+              return;
+            }
+            setSheetState(() => isSubmitting = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  result['message'] ??
+                      _text('Unable to submit task.', 'Gagal mengirim tugas.'),
+                ),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              20,
+              16,
+              MediaQuery.of(context).viewInsets.bottom + 16,
+            ),
+            child: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _text('Submit completed work', 'Kirim hasil pekerjaan'),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: noteController,
+                      minLines: 3,
+                      maxLines: 6,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        labelText: _text('Work summary', 'Ringkasan pekerjaan'),
+                        hintText: _text(
+                          'Describe what you completed.',
+                          'Jelaskan pekerjaan yang telah diselesaikan.',
+                        ),
+                        labelStyle: TextStyle(color: Colors.grey),
+                        hintStyle: TextStyle(color: Colors.grey),
+                      ),
+                      validator: (value) =>
+                          value == null || value.trim().isEmpty
+                          ? _text(
+                              'Enter a summary of the completed work.',
+                              'Masukkan ringkasan pekerjaan yang selesai.',
+                            )
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: isSubmitting
+                          ? null
+                          : () async {
+                              final pickedFiles = await FilePicker.pickFiles(
+                                type: FileType.custom,
+                                allowedExtensions: const [
+                                  'pdf',
+                                  'doc',
+                                  'docx',
+                                  'xls',
+                                  'xlsx',
+                                  'ppt',
+                                  'pptx',
+                                  'txt',
+                                  'csv',
+                                  'jpg',
+                                  'jpeg',
+                                  'png',
+                                ],
+                              );
+                              if (pickedFiles.isEmpty) {
+                                return;
+                              }
+                              if (!context.mounted) return;
+                              final file = pickedFiles.single;
+                              final fileSize =
+                                  file.lengthSync() ?? await file.length() ?? 0;
+                              if (!context.mounted) return;
+                              if (fileSize > 10 * 1024 * 1024) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      _text(
+                                        'The file must be 10 MB or smaller.',
+                                        'Ukuran file maksimal 10 MB.',
+                                      ),
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              setSheetState(() => selectedFile = file);
+                            },
+                      icon: const Icon(Icons.attach_file),
+                      label: Text(
+                        selectedFile?.name ??
+                            _text(
+                              'Choose a file (required)',
+                              'Pilih file (wajib)',
+                            ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _text(
+                        'Allowed: PDF, Office documents, text, CSV, and images. Maximum 10 MB.',
+                        'Format: PDF, dokumen Office, teks, CSV, dan gambar. Maksimal 10 MB.',
+                      ),
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: isSubmitting || selectedFile == null
+                            ? null
+                            : submit,
+                        child: isSubmitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                _text(
+                                  'Submit for approval',
+                                  'Kirim untuk persetujuan',
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    noteController.dispose();
+    if (!mounted) return;
+    if (submitted == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _text(
+              'Work submitted for approval.',
+              'Hasil pekerjaan dikirim untuk persetujuan.',
+            ),
+          ),
+        ),
+      );
+      await _fetchTasks();
+    }
+  }
+
+  Future<void> _downloadSubmissionFile(Map<String, dynamic> task) async {
+    final taskId = int.tryParse(task['id']?.toString() ?? '');
+    if (taskId == null) return;
+    final result = await ApiService.downloadTaskSubmissionFile(taskId);
+    if (!mounted) return;
+    if (result['success'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result['message'] ??
+                _text('Unable to download the file.', 'Gagal mengunduh file.'),
+          ),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    final bytes = result['bytes'];
+    if (bytes is! Uint8List) {
+      throw StateError('The downloaded task file did not contain valid bytes.');
+    }
+    try {
+      await FilePicker.saveFile(
+        fileName: (task['submission_file_name'] ?? 'task-submission')
+            .toString(),
+        bytes: bytes,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${_text('Unable to save the downloaded file', 'Gagal menyimpan file yang diunduh')}: $error',
+          ),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
   void _showTaskDetail(Map<String, dynamic> task) {
-    final title = task['title'] ?? 'Tanpa judul';
-    final status = task['status'] ?? 'In Progress';
+    final title = task['title'] ?? _text('Untitled task', 'Tugas tanpa judul');
+    final status = task['status'] ?? 'Assigned';
     final division = task['division'] ?? 'General';
-    final approval = task['approval_status'] ?? 'Pending';
     final assignee = task['assignee'] is Map
-        ? task['assignee']['name'] ?? 'Belum ditugaskan'
-        : 'Belum ditugaskan';
+        ? task['assignee']['name'] ?? _text('Unassigned', 'Belum ditugaskan')
+        : _text('Unassigned', 'Belum ditugaskan');
     final assigneeId = task['assignee_id'] ?? task['assignee']?['id'];
     final isCurrentUserAssignee =
         assigneeId?.toString() == ApiService.currentUserId?.toString();
+    final canStartTask = isCurrentUserAssignee && status == 'Assigned';
+    final canSubmitTask = isCurrentUserAssignee && status == 'On Progress';
+    final hasSubmissionFile = (task['submission_file_name'] ?? '')
+        .toString()
+        .isNotEmpty;
+    final submissionNote = (task['submission_note'] ?? '').toString();
 
     showModalBottomSheet(
       context: context,
@@ -576,8 +1036,8 @@ class _TasksScreenState extends State<TasksScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Detail Tugas',
+                Text(
+                  _text('Task details', 'Detail tugas'),
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -600,35 +1060,66 @@ class _TasksScreenState extends State<TasksScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            _infoRow('Divisi', division),
-            _infoRow('Status', status),
-            _infoRow('Approval', approval),
-            _infoRow('Penanggung Jawab', assignee),
-            if (isCurrentUserAssignee) ...[
+            _infoRow(_text('Division', 'Divisi'), division),
+            _infoRow(_text('Status', 'Status'), _statusLabel(status)),
+            _infoRow(_text('Approval', 'Persetujuan'), _approvalLabel(task)),
+            _infoRow(_text('Assignee', 'Penanggung jawab'), assignee),
+            if (submissionNote.isNotEmpty)
+              _infoRow(
+                _text('Work summary', 'Ringkasan pekerjaan'),
+                submissionNote,
+              ),
+            if (hasSubmissionFile) ...[
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _statusOptions.contains(status)
-                    ? status
-                    : _statusOptions.first,
-                dropdownColor: const Color(0xFF1B1B1D),
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Perbarui status tugas',
-                  labelStyle: TextStyle(color: Colors.grey),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _downloadSubmissionFile(Map<String, dynamic>.from(task)),
+                icon: const Icon(Icons.download),
+                label: Text(
+                  (task['submission_file_name'] ??
+                          _text('Download submission', 'Unduh hasil tugas'))
+                      .toString(),
                 ),
-                items: _statusOptions
-                    .map(
-                      (value) =>
-                          DropdownMenuItem(value: value, child: Text(value)),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value == null || value == status) return;
-                  Navigator.pop(context);
-                  _updateTaskStatus(Map<String, dynamic>.from(task), value);
-                },
               ),
             ],
+            if (canStartTask) ...[
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                value: false,
+                onChanged: (checked) {
+                  if (checked != true) return;
+                  Navigator.pop(context);
+                  _updateTaskStatus(
+                    Map<String, dynamic>.from(task),
+                    'On Progress',
+                  );
+                },
+                title: Text(
+                  _text(
+                    'I have seen this task and am starting it.',
+                    'Saya sudah melihat tugas ini dan mulai mengerjakannya.',
+                  ),
+                  style: TextStyle(color: Colors.white),
+                ),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                activeColor: Colors.green,
+              ),
+            ],
+            if (canSubmitTask)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _openSubmitTaskSheet(Map<String, dynamic>.from(task));
+                  },
+                  icon: const Icon(Icons.upload_file),
+                  label: Text(
+                    _text('Submit completed work', 'Kirim hasil pekerjaan'),
+                  ),
+                ),
+              ),
             if (_canApproveTask(task)) ...[
               const SizedBox(height: 16),
               Row(
@@ -640,7 +1131,7 @@ class _TasksScreenState extends State<TasksScreen> {
                         _approveTask(task, 'Rejected');
                       },
                       icon: const Icon(Icons.close),
-                      label: const Text('Tolak'),
+                      label: Text(_text('Request changes', 'Minta perbaikan')),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -651,7 +1142,7 @@ class _TasksScreenState extends State<TasksScreen> {
                         _approveTask(task, 'Approved');
                       },
                       icon: const Icon(Icons.check),
-                      label: const Text('Approve'),
+                      label: Text(_text('Approve', 'Setujui')),
                     ),
                   ),
                 ],
@@ -669,11 +1160,14 @@ class _TasksScreenState extends State<TasksScreen> {
       valueListenable: ProjectState.activeProjectIdNotifier,
       builder: (context, activeId, child) {
         if (activeId == null) {
-          return const Scaffold(
+          return Scaffold(
             backgroundColor: Color(0xFF0F0F10),
             body: Center(
               child: Text(
-                'Silakan pilih atau buat project terlebih dahulu di menu Home.',
+                _text(
+                  'Select or create a project from Home first.',
+                  'Pilih atau buat project dari menu Home terlebih dahulu.',
+                ),
                 style: TextStyle(color: Colors.grey),
               ),
             ),
@@ -688,7 +1182,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   backgroundColor: const Color(0xFF2C2C2E),
                   foregroundColor: Colors.white,
                   icon: const Icon(Icons.add_task_rounded),
-                  label: const Text('Add Task'),
+                  label: Text(_text('Add Task', 'Tambah tugas')),
                 )
               : null,
           body: SafeArea(
@@ -703,8 +1197,8 @@ class _TasksScreenState extends State<TasksScreen> {
                     children: [
                       Expanded(
                         child: _buildMiniStat(
-                          '${_tasks.length}',
-                          'Active Tasks',
+                          '${_tasks.where((task) => task['status'] == 'Assigned' || task['status'] == 'On Progress').length}',
+                          _text('Active Tasks', 'Tugas aktif'),
                           Icons.playlist_add_check,
                           const Color(0xFF2C2C2E),
                           Colors.white,
@@ -714,8 +1208,8 @@ class _TasksScreenState extends State<TasksScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: _buildMiniStat(
-                          '${_tasks.where((t) => t['status'] == 'Review').length}',
-                          'Awaiting Review',
+                          '${_tasks.where((task) => task['approval_status'] == 'Pending').length}',
+                          _text('Awaiting Approval', 'Menunggu persetujuan'),
                           Icons.access_time_filled,
                           const Color(0xFFFDE8D0),
                           const Color(0xFFE67E22),
@@ -725,8 +1219,8 @@ class _TasksScreenState extends State<TasksScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: _buildMiniStat(
-                          '${_tasks.where((t) => t['status'] == 'Completed').length}',
-                          'Completed',
+                          '${_tasks.where((t) => t['status'] == 'Done' && t['approval_status'] == 'Approved').length}',
+                          _text('Approved', 'Disetujui'),
                           Icons.check_circle,
                           const Color(0xFFD4F4E2),
                           const Color(0xFF2ECC71),
@@ -739,8 +1233,8 @@ class _TasksScreenState extends State<TasksScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'All Tasks',
+                      Text(
+                        _text('All Tasks', 'Semua tugas'),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -750,8 +1244,8 @@ class _TasksScreenState extends State<TasksScreen> {
                       TextButton.icon(
                         onPressed: _openFilterSheet,
                         icon: const Icon(Icons.filter_list, color: Colors.grey),
-                        label: const Text(
-                          'Filter',
+                        label: Text(
+                          _text('Filter', 'Filter'),
                           style: TextStyle(color: Colors.grey),
                         ),
                       ),
@@ -767,15 +1261,21 @@ class _TasksScreenState extends State<TasksScreen> {
                       runSpacing: 8,
                       children: [
                         if (_selectedDivision != null)
-                          _buildFilterChip('Divisi: $_selectedDivision'),
+                          _buildFilterChip(
+                            '${_text('Division', 'Divisi')}: $_selectedDivision',
+                          ),
                         if (_selectedStatus != null)
-                          _buildFilterChip('Status: $_selectedStatus'),
+                          _buildFilterChip(
+                            '${_text('Status', 'Status')}: ${_statusLabel(_selectedStatus!)}',
+                          ),
                         if (_selectedApprovalStatus != null)
                           _buildFilterChip(
-                            'Approval: $_selectedApprovalStatus',
+                            '${_text('Approval', 'Persetujuan')}: ${_approvalStatusLabel(_selectedApprovalStatus!)}',
                           ),
                         if (_searchQuery.isNotEmpty)
-                          _buildFilterChip('Cari: $_searchQuery'),
+                          _buildFilterChip(
+                            '${_text('Search', 'Cari')}: $_searchQuery',
+                          ),
                       ],
                     ),
                   const SizedBox(height: 12),
@@ -793,11 +1293,14 @@ class _TasksScreenState extends State<TasksScreen> {
                                 ? ListView(
                                     physics:
                                         const AlwaysScrollableScrollPhysics(),
-                                    children: const [
+                                    children: [
                                       SizedBox(height: 100),
                                       Center(
                                         child: Text(
-                                          'Tidak ada tugas ditemukan di project ini',
+                                          _text(
+                                            'No tasks found in this project.',
+                                            'Tidak ada tugas di project ini.',
+                                          ),
                                           style: TextStyle(color: Colors.grey),
                                         ),
                                       ),
@@ -813,9 +1316,7 @@ class _TasksScreenState extends State<TasksScreen> {
                                       final division =
                                           task['division'] ?? 'General';
                                       final status =
-                                          task['status'] ?? 'In Progress';
-                                      final approval =
-                                          task['approval_status'] ?? 'Pending';
+                                          task['status'] ?? 'Assigned';
                                       final date = task['deadline_date'] ?? '-';
 
                                       return GestureDetector(
@@ -825,12 +1326,8 @@ class _TasksScreenState extends State<TasksScreen> {
                                             bottom: 12,
                                           ),
                                           padding: const EdgeInsets.all(16),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF1C1C1E),
-                                            borderRadius: BorderRadius.circular(
-                                              20,
-                                            ),
-                                          ),
+                                          decoration:
+                                              KruHubVisuals.cardDecoration(),
                                           child: Column(
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
@@ -900,7 +1397,13 @@ class _TasksScreenState extends State<TasksScreen> {
                                                     MainAxisAlignment
                                                         .spaceBetween,
                                                 children: [
-                                                  _buildApprovalBadge(approval),
+                                                  _buildApprovalBadge(
+                                                    _approvalLabel(
+                                                      Map<String, dynamic>.from(
+                                                        task,
+                                                      ),
+                                                    ),
+                                                  ),
                                                   if (_canApproveTask(
                                                     Map<String, dynamic>.from(
                                                       task,
@@ -917,8 +1420,11 @@ class _TasksScreenState extends State<TasksScreen> {
                                                                 >.from(task),
                                                                 'Rejected',
                                                               ),
-                                                          child: const Text(
-                                                            'Tolak',
+                                                          child: Text(
+                                                            _text(
+                                                              'Request changes',
+                                                              'Minta perbaikan',
+                                                            ),
                                                             style: TextStyle(
                                                               color:
                                                                   Colors.orange,
@@ -934,8 +1440,11 @@ class _TasksScreenState extends State<TasksScreen> {
                                                                 >.from(task),
                                                                 'Approved',
                                                               ),
-                                                          child: const Text(
-                                                            'Approve',
+                                                          child: Text(
+                                                            _text(
+                                                              'Approve',
+                                                              'Setujui',
+                                                            ),
                                                             style: TextStyle(
                                                               color:
                                                                   Colors.green,
@@ -985,7 +1494,7 @@ class _TasksScreenState extends State<TasksScreen> {
         ),
         validator: required
             ? (value) => (value == null || value.trim().isEmpty)
-                  ? '$label wajib diisi'
+                  ? _text('$label is required.', '$label wajib diisi.')
                   : null
             : null,
       ),
@@ -1016,10 +1525,7 @@ class _TasksScreenState extends State<TasksScreen> {
   ) {
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: KruHubVisuals.cardDecoration(radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1054,15 +1560,15 @@ class _TasksScreenState extends State<TasksScreen> {
 
   Widget _buildStatusBadge(String status) {
     Color bg = const Color(0xFF2C2C2E);
-    Color text = Colors.grey;
+    Color text = Colors.white70;
 
-    if (status == 'Review') {
+    if (status == 'Assigned') {
       bg = const Color(0xFFFDE8D0);
       text = const Color(0xFFE67E22);
-    } else if (status == 'Blocked') {
-      bg = const Color(0xFFFDE8E8);
-      text = const Color(0xFFE74C3C);
-    } else if (status == 'Completed') {
+    } else if (status == 'On Progress') {
+      bg = const Color(0xFFE5E7FF);
+      text = const Color(0xFF5156C8);
+    } else if (status == 'Done') {
       bg = const Color(0xFFD4F4E2);
       text = const Color(0xFF2ECC71);
     }
@@ -1074,7 +1580,7 @@ class _TasksScreenState extends State<TasksScreen> {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(
-        status,
+        _statusLabel(status),
         style: TextStyle(
           color: text,
           fontSize: 12,
@@ -1087,10 +1593,10 @@ class _TasksScreenState extends State<TasksScreen> {
   Widget _buildApprovalBadge(String approval) {
     Color bg = const Color(0xFF2C2C2E);
     Color text = Colors.white;
-    if (approval == 'Approved') {
+    if (approval == _text('Approved', 'Disetujui')) {
       bg = const Color(0xFFD4F4E2);
       text = const Color(0xFF2ECC71);
-    } else if (approval == 'Rejected') {
+    } else if (approval == _text('Changes requested', 'Perlu diperbaiki')) {
       bg = const Color(0xFFFDE8E8);
       text = const Color(0xFFE74C3C);
     } else {

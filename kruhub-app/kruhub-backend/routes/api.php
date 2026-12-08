@@ -46,6 +46,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/team/join-requests', [TeamController::class, 'joinRequests']);
     Route::patch('/team/join-requests/{requestId}', [TeamController::class, 'reviewJoinRequest']);
     Route::get('/team/members', [TeamController::class, 'members']);
+    Route::get('/team/location-checkpoints', [TeamController::class, 'locationCheckpoints']);
+    Route::post('/team/location-checkpoints', [TeamController::class, 'storeLocationCheckpoint']);
+    Route::delete('/team/location-checkpoints', [TeamController::class, 'deleteLocationCheckpoint']);
     Route::put('/team/members/{userId}', [TeamController::class, 'updateMember']);
     Route::delete('/team/members/{userId}', [TeamController::class, 'removeMember']);
     Route::get('/notifications', [NotificationController::class, 'index']);
@@ -56,6 +59,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/dashboard/summary', [DashboardController::class, 'summary']);
 
     // Tasks API
+    Route::post('/tasks/{id}/submit', [TaskController::class, 'submit']);
+    Route::get('/tasks/{id}/submission-file', [TaskController::class, 'downloadSubmissionFile']);
     Route::apiResource('tasks', TaskController::class);
     Route::patch('/tasks/{id}/approve', [TaskController::class, 'approve']);
 

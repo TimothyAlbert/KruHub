@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/app_language.dart';
 import '../../services/api_service.dart';
 import '../../services/project_state.dart';
+import '../../widgets/kruhub_visuals.dart';
 
 class TeamScreen extends StatefulWidget {
   const TeamScreen({super.key});
@@ -16,11 +18,13 @@ class _TeamScreenState extends State<TeamScreen> {
   List<dynamic> _joinRequests = [];
   Map<String, dynamic> _project = {};
   bool _isLoading = true;
-  bool _canCreateTask = false;
   bool _canManageTeam = false;
   String? _selectedMemberRole;
   String? _selectedMemberDivision;
   String _memberSearchQuery = '';
+
+  String _text(String english, String indonesian) =>
+      AppLanguage.text(context, english, indonesian);
 
   @override
   void initState() {
@@ -50,7 +54,6 @@ class _TeamScreenState extends State<TeamScreen> {
           _joinRequests = [];
           _project = {};
           _isLoading = false;
-          _canCreateTask = false;
           _canManageTeam = false;
         });
       }
@@ -62,11 +65,17 @@ class _TeamScreenState extends State<TeamScreen> {
     try {
       final project = await ApiService.getTeamDetails();
       final members = await ApiService.getTeamMembers();
-      final canManageTeam = members.any(
-        (member) =>
-            member['id']?.toString() == ApiService.currentUserId?.toString() &&
-            member['can_manage_members'] == true,
-      );
+      final currentUserId = ApiService.currentUserId?.toString();
+      final isProjectOwner =
+          currentUserId != null &&
+          project['owner_id']?.toString() == currentUserId;
+      final canManageTeam =
+          isProjectOwner ||
+          members.any(
+            (member) =>
+                member['id']?.toString() == currentUserId &&
+                member['can_manage_members'] == true,
+          );
       final joinRequests = canManageTeam
           ? await ApiService.getTeamJoinRequests()
           : <dynamic>[];
@@ -76,7 +85,6 @@ class _TeamScreenState extends State<TeamScreen> {
           _project = project;
           _members = members;
           _joinRequests = joinRequests;
-          _canCreateTask = _hasTaskCreatePermission();
           _canManageTeam = canManageTeam;
           _isLoading = false;
         });
@@ -86,7 +94,9 @@ class _TeamScreenState extends State<TeamScreen> {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal memuat detail project: $e'),
+            content: Text(
+              '${_text('Unable to load project details', 'Gagal memuat detail project')}: $e',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -118,9 +128,12 @@ class _TeamScreenState extends State<TeamScreen> {
           : <Map<String, dynamic>>[];
       if (divisions.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Buat divisi terlebih dahulu sebelum menyetujui anggota.',
+              _text(
+                'Create a division before approving a member.',
+                'Buat divisi terlebih dahulu sebelum menyetujui anggota.',
+              ),
             ),
             backgroundColor: Colors.redAccent,
           ),
@@ -134,8 +147,8 @@ class _TeamScreenState extends State<TeamScreen> {
         builder: (context) => StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
             backgroundColor: const Color(0xFF1C1C1E),
-            title: const Text(
-              'Pilih divisi anggota',
+            title: Text(
+              _text('Choose member division', 'Pilih divisi anggota'),
               style: TextStyle(color: Colors.white),
             ),
             content: DropdownButtonFormField<int>(
@@ -155,13 +168,13 @@ class _TeamScreenState extends State<TeamScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Batal'),
+                child: Text(_text('Cancel', 'Batal')),
               ),
               ElevatedButton(
                 onPressed: divisionId == null
                     ? null
                     : () => Navigator.pop(context, divisionId),
-                child: const Text('Lanjutkan'),
+                child: Text(_text('Continue', 'Lanjutkan')),
               ),
             ],
           ),
@@ -182,8 +195,11 @@ class _TeamScreenState extends State<TeamScreen> {
         SnackBar(
           content: Text(
             decision == 'approved'
-                ? 'Anggota berhasil disetujui.'
-                : 'Permintaan berhasil ditolak.',
+                ? _text('Member approved.', 'Anggota berhasil disetujui.')
+                : _text(
+                    'Join request rejected.',
+                    'Permintaan berhasil ditolak.',
+                  ),
           ),
         ),
       );
@@ -191,7 +207,13 @@ class _TeamScreenState extends State<TeamScreen> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result['message'] ?? 'Gagal meninjau permintaan.'),
+          content: Text(
+            result['message'] ??
+                _text(
+                  'Unable to review the request.',
+                  'Gagal meninjau permintaan.',
+                ),
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -203,15 +225,12 @@ class _TeamScreenState extends State<TeamScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: KruHubVisuals.cardDecoration(radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            user['name']?.toString() ?? 'Pengguna',
+            user['name']?.toString() ?? _text('User', 'Pengguna'),
             style: const TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.bold,
@@ -222,7 +241,7 @@ class _TeamScreenState extends State<TeamScreen> {
             [
               user['email']?.toString(),
               if ((request['requested_division'] ?? '').toString().isNotEmpty)
-                'Divisi: ${request['requested_division']}',
+                '${_text('Division', 'Divisi')}: ${request['requested_division']}',
             ].whereType<String>().join(' · '),
             style: const TextStyle(color: Colors.grey, fontSize: 12),
           ),
@@ -232,14 +251,14 @@ class _TeamScreenState extends State<TeamScreen> {
               Expanded(
                 child: OutlinedButton(
                   onPressed: () => _reviewJoinRequest(request, 'rejected'),
-                  child: const Text('Tolak'),
+                  child: Text(_text('Reject', 'Tolak')),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
                   onPressed: () => _reviewJoinRequest(request, 'approved'),
-                  child: const Text('Setujui'),
+                  child: Text(_text('Approve', 'Setujui')),
                 ),
               ),
             ],
@@ -247,37 +266,6 @@ class _TeamScreenState extends State<TeamScreen> {
         ],
       ),
     );
-  }
-
-  bool _hasTaskCreatePermission() {
-    if (ApiService.currentUserId == null) {
-      return false;
-    }
-
-    for (final member in _members) {
-      final memberId = member['id'] ?? member['user_id'];
-      if (memberId == null ||
-          memberId.toString() != ApiService.currentUserId.toString()) {
-        continue;
-      }
-
-      final role = (member['role'] ?? member['pivot']?['role'] ?? 'member')
-          .toString()
-          .toLowerCase();
-      final divisionRole =
-          (member['division_role'] ?? member['pivot']?['division_role'] ?? '')
-              .toString()
-              .toLowerCase();
-      final canManage =
-          member['can_manage_members'] == true ||
-          member['can_manage_this_member'] == true;
-      return role == 'owner' ||
-          role == 'project_lead' ||
-          divisionRole == 'division_lead' ||
-          canManage;
-    }
-
-    return false;
   }
 
   List<dynamic> get _filteredMembers {
@@ -374,8 +362,11 @@ class _TeamScreenState extends State<TeamScreen> {
                 TextField(
                   controller: searchController,
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Cari nama, email, atau posisi',
+                  decoration: InputDecoration(
+                    labelText: _text(
+                      'Search name, email, or position',
+                      'Cari nama, email, atau posisi',
+                    ),
                     labelStyle: TextStyle(color: Colors.grey),
                     prefixIcon: Icon(Icons.search, color: Colors.grey),
                   ),
@@ -385,8 +376,8 @@ class _TeamScreenState extends State<TeamScreen> {
                   initialValue: tempRole,
                   dropdownColor: const Color(0xFF1B1B1D),
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Role',
+                  decoration: InputDecoration(
+                    labelText: _text('Role', 'Peran'),
                     labelStyle: TextStyle(color: Colors.grey),
                   ),
                   items: roleOptions
@@ -408,8 +399,8 @@ class _TeamScreenState extends State<TeamScreen> {
                   initialValue: tempDivision,
                   dropdownColor: const Color(0xFF1B1B1D),
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Divisi',
+                  decoration: InputDecoration(
+                    labelText: _text('Division', 'Divisi'),
                     labelStyle: TextStyle(color: Colors.grey),
                   ),
                   items: divisionOptions
@@ -433,7 +424,7 @@ class _TeamScreenState extends State<TeamScreen> {
                           'division': null,
                           'search': '',
                         }),
-                        child: const Text('Reset'),
+                        child: Text(_text('Reset', 'Atur ulang')),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -444,7 +435,7 @@ class _TeamScreenState extends State<TeamScreen> {
                           'division': tempDivision,
                           'search': searchController.text.trim(),
                         }),
-                        child: const Text('Terapkan'),
+                        child: Text(_text('Apply', 'Terapkan')),
                       ),
                     ),
                   ],
@@ -502,8 +493,8 @@ class _TeamScreenState extends State<TeamScreen> {
                     initialValue: division,
                     dropdownColor: const Color(0xFF1C1C1E),
                     style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      labelText: 'Divisi',
+                    decoration: InputDecoration(
+                      labelText: _text('Division', 'Divisi'),
                       labelStyle: TextStyle(color: Colors.grey),
                     ),
                     items: divisions
@@ -521,23 +512,25 @@ class _TeamScreenState extends State<TeamScreen> {
                       initialValue: role,
                       dropdownColor: const Color(0xFF1C1C1E),
                       style: const TextStyle(color: Colors.white),
-                      decoration: const InputDecoration(
-                        labelText: 'Role project',
+                      decoration: InputDecoration(
+                        labelText: _text('Project role', 'Peran project'),
                         labelStyle: TextStyle(color: Colors.grey),
                       ),
                       items: [
-                        const DropdownMenuItem(
+                        DropdownMenuItem(
                           value: 'member',
-                          child: Text('Member'),
+                          child: Text(_text('Member', 'Anggota')),
                         ),
-                        const DropdownMenuItem(
+                        DropdownMenuItem(
                           value: 'project_lead',
-                          child: Text('Project lead'),
+                          child: Text(
+                            _text('Project lead', 'Pemimpin project'),
+                          ),
                         ),
                         if (role == 'owner')
-                          const DropdownMenuItem(
+                          DropdownMenuItem(
                             value: 'owner',
-                            child: Text('Owner'),
+                            child: Text(_text('Owner', 'Pemilik')),
                           ),
                       ],
                       onChanged: (value) =>
@@ -549,18 +542,23 @@ class _TeamScreenState extends State<TeamScreen> {
                         initialValue: divisionRole,
                         dropdownColor: const Color(0xFF1C1C1E),
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Peran dalam divisi',
+                        decoration: InputDecoration(
+                          labelText: _text(
+                            'Division role',
+                            'Peran dalam divisi',
+                          ),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
-                        items: const [
+                        items: [
                           DropdownMenuItem(
                             value: 'member',
-                            child: Text('Member'),
+                            child: Text(_text('Member', 'Anggota')),
                           ),
                           DropdownMenuItem(
                             value: 'division_lead',
-                            child: Text('Kepala divisi'),
+                            child: Text(
+                              _text('Division lead', 'Kepala divisi'),
+                            ),
                           ),
                         ],
                         onChanged: (value) => setDialogState(
@@ -574,8 +572,8 @@ class _TeamScreenState extends State<TeamScreen> {
                 TextField(
                   controller: positionController,
                   style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Posisi',
+                  decoration: InputDecoration(
+                    labelText: _text('Position', 'Posisi'),
                     labelStyle: TextStyle(color: Colors.grey),
                   ),
                 ),
@@ -585,7 +583,7 @@ class _TeamScreenState extends State<TeamScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Batal'),
+              child: Text(_text('Cancel', 'Batal')),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(context, {
@@ -595,7 +593,7 @@ class _TeamScreenState extends State<TeamScreen> {
                 if (_canManageTeam) 'division': division,
                 'position': positionController.text.trim(),
               }),
-              child: const Text('Simpan'),
+              child: Text(_text('Save', 'Simpan')),
             ),
           ],
         ),
@@ -644,11 +642,14 @@ class _TeamScreenState extends State<TeamScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Batal'),
+            child: Text(_text('Cancel', 'Batal')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Hapus', style: TextStyle(color: Colors.red)),
+            child: Text(
+              _text('Remove', 'Hapus'),
+              style: const TextStyle(color: Colors.red),
+            ),
           ),
         ],
       ),
@@ -675,152 +676,17 @@ class _TeamScreenState extends State<TeamScreen> {
     if (response['success'] == true) await _fetchProjectData();
   }
 
-  Future<void> _openCreateTaskSheet() async {
-    final formKey = GlobalKey<FormState>();
-    final titleController = TextEditingController();
-    final divisionController = TextEditingController(text: 'General');
-    final statusController = TextEditingController(text: 'In Progress');
-    final deadlineController = TextEditingController();
-    final assigneeController = TextEditingController();
-
-    final result = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1B1B1D),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        bool isSaving = false;
-
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            Future<void> submit() async {
-              if (!formKey.currentState!.validate()) return;
-
-              setSheetState(() => isSaving = true);
-
-              final response = await ApiService.createTask(
-                title: titleController.text.trim(),
-                division: divisionController.text.trim().isNotEmpty
-                    ? divisionController.text.trim()
-                    : 'General',
-                status: statusController.text.trim(),
-                deadlineDate: deadlineController.text.trim().isNotEmpty
-                    ? deadlineController.text.trim()
-                    : null,
-                assigneeId: assigneeController.text.trim().isNotEmpty
-                    ? int.tryParse(assigneeController.text.trim())
-                    : null,
-              );
-
-              if (!mounted) return;
-              setSheetState(() => isSaving = false);
-
-              if (response['success'] == true) {
-                if (context.mounted) Navigator.pop(context, true);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Tugas berhasil dibuat'),
-                    backgroundColor: Colors.green,
-                  ),
-                );
-                await _fetchProjectData();
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(response['message'] ?? 'Gagal membuat tugas'),
-                    backgroundColor: Colors.redAccent,
-                  ),
-                );
-              }
-            }
-
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                20,
-                16,
-                MediaQuery.of(context).viewInsets.bottom + 16,
-              ),
-              child: Form(
-                key: formKey,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Tambah Tugas',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          IconButton(
-                            onPressed: () => Navigator.pop(context),
-                            icon: const Icon(Icons.close, color: Colors.white),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _buildField(
-                        'Judul Tugas',
-                        titleController,
-                        required: true,
-                      ),
-                      _buildField('Divisi', divisionController),
-                      _buildField('Status', statusController),
-                      _buildField('Deadline (YYYY-MM-DD)', deadlineController),
-                      _buildField('Assignee ID', assigneeController),
-                      const SizedBox(height: 18),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: isSaving ? null : submit,
-                          icon: isSaving
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.add_task_rounded),
-                          label: Text(isSaving ? 'Menyimpan...' : 'Buat Tugas'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF2C2C2E),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-
-    if (result == true) {
-      await _fetchProjectData();
-    }
-  }
-
   Future<void> _copyProjectCode() async {
     final code = (_project['team_code'] ?? '').toString().trim();
     if (code.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Kode project belum tersedia.'),
+        SnackBar(
+          content: Text(
+            _text(
+              'Project code is unavailable.',
+              'Kode project belum tersedia.',
+            ),
+          ),
           backgroundColor: Colors.orange,
         ),
       );
@@ -831,7 +697,9 @@ class _TeamScreenState extends State<TeamScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Kode project disalin: $code'),
+        content: Text(
+          '${_text('Project code copied', 'Kode project disalin')}: $code',
+        ),
         backgroundColor: Colors.green,
       ),
     );
@@ -841,8 +709,13 @@ class _TeamScreenState extends State<TeamScreen> {
     final code = (_project['team_code'] ?? '').toString().trim();
     if (code.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Kode project belum tersedia.'),
+        SnackBar(
+          content: Text(
+            _text(
+              'Project code is unavailable.',
+              'Kode project belum tersedia.',
+            ),
+          ),
           backgroundColor: Colors.orange,
         ),
       );
@@ -853,7 +726,9 @@ class _TeamScreenState extends State<TeamScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Invite code siap dibagikan: $code'),
+        content: Text(
+          '${_text('Invite code ready to share', 'Kode undangan siap dibagikan')}: $code',
+        ),
         backgroundColor: Colors.blue,
       ),
     );
@@ -886,6 +761,16 @@ class _TeamScreenState extends State<TeamScreen> {
     final scopeController = TextEditingController(
       text: _project['scope'] ?? '',
     );
+    final newDivisionController = TextEditingController();
+    final currentDivisions =
+        (_project['divisions'] is List
+                ? _project['divisions'] as List
+                : const [])
+            .whereType<Map>()
+            .map((division) => (division['name'] ?? '').toString().trim())
+            .where((name) => name.isNotEmpty)
+            .toList();
+    final addedDivisions = <String>[];
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -899,6 +784,34 @@ class _TeamScreenState extends State<TeamScreen> {
 
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            void addDivision() {
+              final name = newDivisionController.text.trim();
+              if (name.isEmpty) return;
+
+              final allDivisions = [...currentDivisions, ...addedDivisions];
+              if (allDivisions.any(
+                (division) => division.toLowerCase() == name.toLowerCase(),
+              )) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      _text(
+                        'That division already exists.',
+                        'Nama divisi tersebut sudah tersedia.',
+                      ),
+                    ),
+                    backgroundColor: Colors.orange,
+                  ),
+                );
+                return;
+              }
+
+              setSheetState(() {
+                addedDivisions.add(name);
+                newDivisionController.clear();
+              });
+            }
+
             Future<void> submit() async {
               if (!formKey.currentState!.validate()) return;
 
@@ -914,24 +827,25 @@ class _TeamScreenState extends State<TeamScreen> {
                 location: locationController.text,
                 objective: objectiveController.text,
                 scope: scopeController.text,
+                newDivisions: addedDivisions,
               );
 
-              if (!mounted) return;
+              if (!mounted || !context.mounted) return;
 
               setSheetState(() => isSaving = false);
 
               if (result['success'] == true) {
-                if (context.mounted) {
-                  Navigator.pop(context, true);
-                }
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Project berhasil diperbarui'),
+                Navigator.pop(context, true);
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      _text('Project updated.', 'Project berhasil diperbarui'),
+                    ),
                     backgroundColor: Colors.green,
                   ),
                 );
               } else {
-                ScaffoldMessenger.of(context).showSnackBar(
+                ScaffoldMessenger.of(this.context).showSnackBar(
                   SnackBar(
                     content: Text(result['message'] ?? 'Gagal update project'),
                     backgroundColor: Colors.redAccent,
@@ -990,6 +904,83 @@ class _TeamScreenState extends State<TeamScreen> {
                       _buildField('Tujuan', objectiveController, maxLines: 3),
                       _buildField('Scope', scopeController, maxLines: 4),
                       const SizedBox(height: 18),
+                      const Text(
+                        'Divisi project',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (currentDivisions.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: currentDivisions
+                              .map(
+                                (division) => Chip(
+                                  label: Text(division),
+                                  backgroundColor: const Color(0xFF2C2C2E),
+                                  labelStyle: const TextStyle(
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: newDivisionController,
+                              enabled: !isSaving,
+                              style: const TextStyle(color: Colors.white),
+                              decoration: InputDecoration(
+                                hintText: 'Tambah divisi baru',
+                                hintStyle: const TextStyle(color: Colors.grey),
+                                filled: true,
+                                fillColor: const Color(0xFF2C2C2E),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                              onFieldSubmitted: (_) => addDivision(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.filled(
+                            onPressed: isSaving ? null : addDivision,
+                            icon: const Icon(Icons.add),
+                          ),
+                        ],
+                      ),
+                      if (addedDivisions.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: addedDivisions
+                              .map(
+                                (division) => Chip(
+                                  label: Text(division),
+                                  backgroundColor: const Color(0xFF3B3B40),
+                                  labelStyle: const TextStyle(
+                                    color: Colors.white,
+                                  ),
+                                  onDeleted: isSaving
+                                      ? null
+                                      : () => setSheetState(
+                                          () => addedDivisions.remove(division),
+                                        ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
@@ -1024,6 +1015,7 @@ class _TeamScreenState extends State<TeamScreen> {
       },
     );
 
+    newDivisionController.dispose();
     if (saved == true) {
       await _fetchProjectData();
     }
@@ -1055,91 +1047,65 @@ class _TeamScreenState extends State<TeamScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Project',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
+                      const Expanded(
+                        child: Text(
+                          'Project',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
-                      Row(
-                        children: [
-                          if (_canCreateTask)
-                            Container(
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF1C1C1E),
-                                shape: BoxShape.circle,
+                      Container(
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF1C1C1E),
+                          shape: BoxShape.circle,
+                        ),
+                        child: PopupMenuButton<String>(
+                          icon: const Icon(
+                            Icons.more_vert,
+                            color: Colors.white,
+                          ),
+                          color: const Color(0xFF1C1C1E),
+                          onSelected: (action) {
+                            switch (action) {
+                              case 'copy_code':
+                                _copyProjectCode();
+                              case 'share_invite':
+                                _shareProjectInvite();
+                              case 'project_settings':
+                                _openProjectSettings();
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                              value: 'copy_code',
+                              child: Text(
+                                'Salin kode project',
+                                style: TextStyle(color: Colors.white),
                               ),
-                              child: IconButton(
-                                onPressed: _openCreateTaskSheet,
-                                icon: const Icon(
-                                  Icons.add_task_rounded,
-                                  color: Colors.white,
+                            ),
+                            const PopupMenuItem(
+                              value: 'share_invite',
+                              child: Text(
+                                'Bagikan kode undangan',
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            if (_canManageTeam)
+                              const PopupMenuItem(
+                                value: 'project_settings',
+                                child: Text(
+                                  'Pengaturan project',
+                                  style: TextStyle(color: Colors.white),
                                 ),
                               ),
-                            ),
-                          if (_canCreateTask) const SizedBox(width: 8),
-                          Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF1C1C1E),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              onPressed: _copyProjectCode,
-                              icon: const Icon(
-                                Icons.copy_all_outlined,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF1C1C1E),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              onPressed: _shareProjectInvite,
-                              icon: const Icon(
-                                Icons.share_outlined,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (_canManageTeam) ...[
-                            Container(
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF1C1C1E),
-                                shape: BoxShape.circle,
-                              ),
-                              child: IconButton(
-                                onPressed: _openProjectSettings,
-                                icon: const Icon(
-                                  Icons.edit_outlined,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
                           ],
-                          Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF1C1C1E),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              icon: const Icon(
-                                Icons.person_add_alt_1_outlined,
-                                color: Colors.white,
-                              ),
-                              onPressed: _shareProjectInvite,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ],
                   ),
@@ -1189,7 +1155,7 @@ class _TeamScreenState extends State<TeamScreen> {
                                 TextButton.icon(
                                   onPressed: _openMemberFilterSheet,
                                   icon: const Icon(Icons.filter_list, size: 18),
-                                  label: const Text('Filter'),
+                                  label: Text(_text('Filter', 'Filter')),
                                   style: TextButton.styleFrom(
                                     foregroundColor: Colors.grey,
                                   ),
@@ -1237,10 +1203,7 @@ class _TeamScreenState extends State<TeamScreen> {
                                 return Container(
                                   margin: const EdgeInsets.only(bottom: 12),
                                   padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF1C1C1E),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
+                                  decoration: KruHubVisuals.cardDecoration(),
                                   child: Row(
                                     children: [
                                       CircleAvatar(
@@ -1358,10 +1321,7 @@ class _TeamScreenState extends State<TeamScreen> {
 
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(20),
-      ),
+      decoration: KruHubVisuals.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

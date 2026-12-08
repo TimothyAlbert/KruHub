@@ -20,6 +20,16 @@ class Task extends Model
         'assignee_id',
         'approval_status',
         'approved_by',
+        'division_approved_by',
+        'owner_approved_by',
+        'submission_note',
+        'submission_file_path',
+        'submission_file_name',
+        'submitted_at',
+    ];
+
+    protected $casts = [
+        'submitted_at' => 'datetime',
     ];
 
     public function team()
@@ -40,5 +50,15 @@ class Task extends Model
     public function approver()
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function divisionApprover()
+    {
+        return $this->belongsTo(User::class, 'division_approved_by');
+    }
+
+    public function ownerApprover()
+    {
+        return $this->belongsTo(User::class, 'owner_approved_by');
     }
 }

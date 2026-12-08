@@ -111,16 +111,28 @@ class _LoginScreenState extends State<LoginScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF1C1C1E),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.movie_creation_rounded,
-                    size: 64,
-                    color: Colors.white,
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(28),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color.fromRGBO(0, 0, 0, 0.3),
+                          blurRadius: 28,
+                          offset: Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: Image.asset(
+                        key: const ValueKey('kruhub-logo'),
+                        'assets/images/kruhub_logo.png',
+                        width: 104,
+                        height: 104,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 32),

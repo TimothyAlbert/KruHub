@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../widgets/admin_ui.dart';
 
 class AdminProjectsScreen extends StatefulWidget {
   const AdminProjectsScreen({super.key});
@@ -43,7 +44,7 @@ class _AdminProjectsScreenState extends State<AdminProjectsScreen> {
     final result = await showDialog<Map<String, String>>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
+        backgroundColor: AdminPalette.surface,
         title: const Text(
           'Edit project',
           style: TextStyle(color: Colors.white),
@@ -55,9 +56,16 @@ class _AdminProjectsScreenState extends State<AdminProjectsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Batal'),
+            child: const Text(
+              'Batal',
+              style: TextStyle(color: AdminPalette.muted),
+            ),
           ),
           ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AdminPalette.accent,
+              foregroundColor: Colors.black,
+            ),
             onPressed: () => Navigator.pop(context, {
               'name': name.text.trim(),
               'project_status': status.text.trim(),
@@ -92,7 +100,13 @@ class _AdminProjectsScreenState extends State<AdminProjectsScreen> {
         style: const TextStyle(color: Colors.white),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(color: Colors.grey),
+          labelStyle: const TextStyle(color: AdminPalette.muted),
+          filled: true,
+          fillColor: AdminPalette.elevated,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
+          ),
         ),
       ),
     );
@@ -102,23 +116,29 @@ class _AdminProjectsScreenState extends State<AdminProjectsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
+        backgroundColor: AdminPalette.surface,
         title: const Text(
           'Arsipkan project?',
           style: TextStyle(color: Colors.white),
         ),
         content: Text(
           'Project "${project['name']}" tidak lagi ditampilkan kepada anggota.',
-          style: const TextStyle(color: Colors.white70),
+          style: const TextStyle(color: AdminPalette.muted),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Batal'),
+            child: const Text(
+              'Batal',
+              style: TextStyle(color: AdminPalette.muted),
+            ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Arsipkan'),
+            child: const Text(
+              'Arsipkan',
+              style: TextStyle(color: AdminPalette.danger),
+            ),
           ),
         ],
       ),
@@ -139,71 +159,100 @@ class _AdminProjectsScreenState extends State<AdminProjectsScreen> {
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.redAccent),
+      SnackBar(content: Text(message), backgroundColor: AdminPalette.danger),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return _isLoading
-        ? const Center(child: CircularProgressIndicator(color: Colors.white))
-        : _error != null
-        ? Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(_error!, style: const TextStyle(color: Colors.white70)),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: _loadProjects,
-                  child: const Text('Coba lagi'),
+    return RefreshIndicator(
+      onRefresh: _loadProjects,
+      color: AdminPalette.accent,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          AdminPageHeader(
+            title: 'Project',
+            subtitle: '${_projects.length} project terdaftar',
+          ),
+          if (_isLoading)
+            const AdminSurface(
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: CircularProgressIndicator(
+                    color: AdminPalette.accent,
+                  ),
                 ),
-              ],
-            ),
-          )
-        : RefreshIndicator(
-            onRefresh: _loadProjects,
-            color: Colors.white,
-            child: _projects.isEmpty
-                ? ListView(
-                    children: const [
-                      SizedBox(height: 180),
-                      Center(
-                        child: Text(
-                          'Belum ada project.',
-                          style: TextStyle(color: Colors.grey),
-                        ),
-                      ),
-                    ],
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _projects.length,
-                    itemBuilder: (context, index) {
-                      final project = Map<String, dynamic>.from(
-                        _projects[index],
-                      );
-                      final owner = project['owner'] is Map
-                          ? project['owner']['name']?.toString()
-                          : null;
-                      return Card(
-                        color: const Color(0xFF1C1C1E),
-                        margin: const EdgeInsets.only(bottom: 12),
-                        child: ListTile(
-                          title: Text(
-                            project['name']?.toString() ?? 'Project',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
+              ),
+            )
+          else if (_error != null)
+            AdminSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Data project gagal dimuat.',
+                    style: TextStyle(
+                      color: AdminPalette.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _error!,
+                    style: const TextStyle(color: AdminPalette.muted),
+                  ),
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: _loadProjects,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Coba lagi'),
+                  ),
+                ],
+              ),
+            )
+          else if (_projects.isEmpty)
+            const AdminSurface(
+              child: Center(
+                child: Text(
+                  'Belum ada project.',
+                  style: TextStyle(color: AdminPalette.muted),
+                ),
+              ),
+            )
+          else
+            ..._projects.map((rawProject) {
+              final project = Map<String, dynamic>.from(rawProject as Map);
+              final owner = project['owner'] is Map
+                  ? project['owner']['name']?.toString()
+                  : null;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: AdminSurface(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              project['name']?.toString() ?? 'Project',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AdminPalette.accent,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                          subtitle: Text(
-                            '${project['project_status'] ?? 'No status'} · ${project['members_count'] ?? 0} anggota · ${owner ?? 'Owner tidak diketahui'}',
-                            style: const TextStyle(color: Colors.grey),
-                          ),
-                          trailing: PopupMenuButton<String>(
-                            iconColor: Colors.white70,
-                            color: const Color(0xFF2C2C2E),
+                          PopupMenuButton<String>(
+                            tooltip: 'Aksi project',
+                            iconColor: AdminPalette.muted,
+                            color: AdminPalette.elevated,
                             onSelected: (action) {
                               if (action == 'edit') _editProject(project);
                               if (action == 'archive') _archiveProject(project);
@@ -215,14 +264,72 @@ class _AdminProjectsScreenState extends State<AdminProjectsScreen> {
                               ),
                               PopupMenuItem(
                                 value: 'archive',
-                                child: Text('Arsipkan'),
+                                child: Text(
+                                  'Arsipkan',
+                                  style: TextStyle(color: AdminPalette.danger),
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                      );
-                    },
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          AdminStatusBadge(
+                            status:
+                                project['project_status']?.toString() ??
+                                'Tanpa status',
+                          ),
+                          _projectInfo(
+                            Icons.people_outline_rounded,
+                            '${project['members_count'] ?? 0} anggota',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.person_outline_rounded,
+                            size: 16,
+                            color: AdminPalette.muted,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              owner ?? 'Owner tidak diketahui',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AdminPalette.muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-          );
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _projectInfo(IconData icon, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: AdminPalette.muted),
+        const SizedBox(width: 5),
+        Text(label, style: const TextStyle(color: AdminPalette.muted)),
+      ],
+    );
   }
 }

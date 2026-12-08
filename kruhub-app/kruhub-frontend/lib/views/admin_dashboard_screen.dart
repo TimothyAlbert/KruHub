@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../widgets/admin_ui.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -181,8 +182,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   ),
                   onPressed: () => Navigator.pop(context, true),
                   child: Text(
-                    isEdit ? 'Simpan' : 'Buat Akun',
-                    style: const TextStyle(color: Colors.white),
+                    isEdit ? 'Simpan' : 'Buat akun',
+                    style: const TextStyle(color: Colors.black),
                   ),
                 ),
               ],
@@ -330,6 +331,161 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
+  Future<void> _viewUserProjects(Map<String, dynamic> user) async {
+    try {
+      final projects = await ApiService.getAdminUserProjects(
+        (user['id'] as num).toInt(),
+      );
+      if (!mounted) return;
+
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1E),
+          title: Text(
+            'Project ${user["name"] ?? "user"}',
+            style: const TextStyle(color: Colors.white),
+          ),
+          content: SizedBox(
+            width: 420,
+            child: projects.isEmpty
+                ? const Text(
+                    'User ini belum memiliki atau mengikuti project.',
+                    style: TextStyle(color: Colors.grey),
+                  )
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 420),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: projects.length,
+                      separatorBuilder: (_, _) =>
+                          const Divider(color: Color(0xFF2C2C2E)),
+                      itemBuilder: (context, index) {
+                        final project = Map<String, dynamic>.from(
+                          projects[index] as Map,
+                        );
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            (project['name'] ?? '-').toString(),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                          subtitle: Text(
+                            '${project['role'] ?? 'member'} • ${project['project_status'] ?? 'Tanpa status'}',
+                            style: const TextStyle(color: Colors.grey),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal memuat project user: $error'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _changeUserPassword(Map<String, dynamic> user) async {
+    final passwordController = TextEditingController();
+    final confirmationController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    final password = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1C1C1E),
+        title: Text(
+          'Ubah password ${user["name"] ?? "user"}',
+          style: const TextStyle(color: Colors.white),
+        ),
+        content: Form(
+          key: formKey,
+          child: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: passwordController,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Password baru',
+                    labelStyle: TextStyle(color: Colors.grey),
+                  ),
+                  validator: (value) => (value ?? '').trim().length < 6
+                      ? 'Password minimal 6 karakter.'
+                      : null,
+                ),
+                TextFormField(
+                  controller: confirmationController,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Konfirmasi password',
+                    labelStyle: TextStyle(color: Colors.grey),
+                  ),
+                  validator: (value) => value != passwordController.text
+                      ? 'Konfirmasi password tidak cocok.'
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.pop(context, passwordController.text.trim());
+              }
+            },
+            child: const Text('Simpan password'),
+          ),
+        ],
+      ),
+    );
+
+    passwordController.dispose();
+    confirmationController.dispose();
+    if (password == null) return;
+
+    final response = await ApiService.updateUser(
+      userId: (user['id'] as num).toInt(),
+      password: password,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          response['success'] == true
+              ? 'Password user berhasil diubah.'
+              : response['message'] ?? 'Gagal mengubah password user.',
+        ),
+        backgroundColor: response['success'] == true
+            ? Colors.green
+            : Colors.red,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final statsData = _summary['stats'] is Map
@@ -337,467 +493,350 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         : const <String, dynamic>{};
     final stats = [
       StatCard(
-        label: 'Total Project',
+        label: 'Total project',
         value: '${statsData['total_projects'] ?? 0}',
         color: Colors.white,
+        icon: Icons.folder_open_rounded,
       ),
       StatCard(
-        label: 'Project Aktif',
+        label: 'Project aktif',
         value: '${statsData['active_projects'] ?? 0}',
-        color: const Color(0xFF2ECC71),
+        color: AdminPalette.success,
+        icon: Icons.play_circle_outline_rounded,
       ),
       StatCard(
-        label: 'Member',
+        label: 'Anggota',
         value: '${statsData['total_members'] ?? _allUsers.length}',
-        color: const Color(0xFFE67E22),
+        color: AdminPalette.warning,
+        icon: Icons.groups_rounded,
       ),
       StatCard(
-        label: 'Task Pending',
+        label: 'Task tertunda',
         value: '${statsData['pending_tasks'] ?? 0}',
-        color: const Color(0xFFE67E22),
+        color: AdminPalette.warning,
+        icon: Icons.pending_actions_rounded,
       ),
     ];
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F0F10),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F0F10),
-        foregroundColor: Colors.white,
-        title: const Text('Admin Dashboard'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openUserDialog(),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text('Tambah User'),
-      ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _loadAdminData,
-          color: Colors.white,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: const Color(0xFF2C2C2E),
-                      width: 1,
+    return RefreshIndicator(
+      onRefresh: _loadAdminData,
+      color: AdminPalette.accent,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 1000 ? 4 : 2;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+            children: [
+              const AdminPageHeader(
+                title: 'Kelola pengguna',
+                subtitle: 'Ringkasan aktivitas dan akun seluruh platform.',
+              ),
+              const AdminSectionHeader(
+                title: 'Ringkasan',
+                subtitle: 'Statistik terbaru platform',
+              ),
+              GridView.count(
+                shrinkWrap: true,
+                crossAxisCount: columns,
+                childAspectRatio: columns == 2 ? 1.65 : 2.4,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                physics: const NeverScrollableScrollPhysics(),
+                children: stats
+                    .map((item) => StatCardView(item: item))
+                    .toList(),
+              ),
+              const SizedBox(height: 24),
+              AdminSectionHeader(
+                title: 'Akun pengguna',
+                subtitle: '${_allUsers.length} akun terdaftar',
+                trailing: FilledButton.icon(
+                  onPressed: () => _openUserDialog(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AdminPalette.accent,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
-                  child: Row(
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                  label: const Text('Tambah'),
+                ),
+              ),
+              if (_isLoadingUsers)
+                const AdminSurface(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: CircularProgressIndicator(
+                        color: AdminPalette.accent,
+                      ),
+                    ),
+                  ),
+                )
+              else if (_allUsers.isEmpty)
+                const AdminSurface(
+                  child: Center(
+                    child: Text(
+                      'Belum ada akun pengguna.',
+                      style: TextStyle(color: AdminPalette.muted),
+                    ),
+                  ),
+                )
+              else
+                AdminSurface(
+                  padding: EdgeInsets.zero,
+                  child: Column(
                     children: [
-                      const CircleAvatar(
-                        radius: 24,
-                        backgroundColor: Color(0xFF2C2C2E),
-                        child: Icon(
-                          Icons.admin_panel_settings_rounded,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: const [
-                            Text(
-                              'Admin Control Center',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            SizedBox(height: 6),
-                            Text(
-                              'Global access • system monitoring • recovery mode',
-                              style: TextStyle(
-                                color: Colors.grey,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2C2C2E),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: const Color(0xFF454548),
-                            width: 1,
-                          ),
-                        ),
-                        child: const Text(
-                          'ADMIN',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.8,
-                          ),
-                        ),
-                      ),
+                      for (
+                        var index = 0;
+                        index < _allUsers.length;
+                        index++
+                      ) ...[
+                        _buildUserRow(_allUsers[index]),
+                        if (index < _allUsers.length - 1)
+                          const Divider(color: AdminPalette.border, height: 1),
+                      ],
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
-                GridView.count(
-                  shrinkWrap: true,
-                  crossAxisCount: 2,
-                  childAspectRatio: 1.35,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: stats
-                      .map((item) => StatCardView(item: item))
-                      .toList(),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'Semua User Terdaftar',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+              const SizedBox(height: 24),
+              _buildActivitySection(
+                title: 'Project terbaru',
+                items: _recentProjects,
+                emptyMessage: 'Belum ada project.',
+                titleOf: (item) => (item['name'] ?? 'Project').toString(),
+                subtitleOf: (item) => '${item['members_count'] ?? 0} anggota',
+                statusOf: (item) =>
+                    (item['project_status'] ?? 'Planning').toString(),
+                icon: Icons.folder_open_rounded,
+              ),
+              const SizedBox(height: 20),
+              _buildActivitySection(
+                title: 'Task terbaru',
+                items: _recentTasks,
+                emptyMessage: 'Belum ada task.',
+                titleOf: (item) => (item['title'] ?? 'Task').toString(),
+                subtitleOf: (item) =>
+                    (item['team']?['name'] ?? 'Project').toString(),
+                statusOf: (item) => (item['status'] ?? '-').toString(),
+                icon: Icons.task_alt_rounded,
+              ),
+              const SizedBox(height: 20),
+              _buildActivitySection(
+                title: 'Asset terbaru',
+                items: _recentAssets,
+                emptyMessage: 'Belum ada asset.',
+                titleOf: (item) => (item['name'] ?? 'Asset').toString(),
+                subtitleOf: (item) =>
+                    (item['category'] ?? 'Tanpa kategori').toString(),
+                statusOf: (item) => (item['status'] ?? '-').toString(),
+                icon: Icons.inventory_2_outlined,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildUserRow(dynamic rawUser) {
+    final user = Map<String, dynamic>.from(rawUser as Map);
+    final name = (user['name'] ?? '-').toString();
+    final role = (user['role'] ?? 'member').toString();
+    final initial = name.trim().isEmpty ? 'U' : name.trim()[0].toUpperCase();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 21,
+            backgroundColor: AdminPalette.elevated,
+            child: Text(
+              initial,
+              style: const TextStyle(
+                color: AdminPalette.accent,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AdminPalette.accent,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 3),
+                Text(
+                  (user['email'] ?? '-').toString(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AdminPalette.muted,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(18),
+                    color: _roleColor(role).withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(999),
                   ),
-                  child: _isLoadingUsers
-                      ? const Padding(
-                          padding: EdgeInsets.all(20),
-                          child: Center(
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                            ),
-                          ),
-                        )
-                      : ListView.separated(
-                          itemCount: _allUsers.length,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          separatorBuilder: (_, __) => const Divider(
-                            color: Color(0xFF2C2C2E),
-                            height: 1,
-                          ),
-                          itemBuilder: (context, index) {
-                            final user = _allUsers[index];
-                            final role = (user['role'] ?? 'member').toString();
-                            return ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor: const Color(0xFF2C2C2E),
-                                child: Text(
-                                  (user['name'] ?? 'U')
-                                      .toString()
-                                      .substring(0, 1)
-                                      .toUpperCase(),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              title: Text(
-                                (user['name'] ?? '-').toString(),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              subtitle: Text(
-                                [
-                                  user['email']?.toString() ?? '-',
-                                  if ((user['position'] ?? '').toString().isNotEmpty)
-                                    user['position'].toString(),
-                                ].join(' • '),
-                                style: const TextStyle(color: Colors.grey),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _roleColor(role),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      role,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  PopupMenuButton<String>(
-                                    color: const Color(0xFF1C1C1E),
-                                    onSelected: (value) {
-                                      if (value == 'edit') {
-                                        _openUserDialog(user: user);
-                                      } else if (value == 'delete') {
-                                        _deleteUser(user);
-                                      }
-                                    },
-                                    itemBuilder: (context) => const [
-                                      PopupMenuItem(
-                                        value: 'edit',
-                                        child: Text(
-                                          'Edit User',
-                                          style: TextStyle(color: Colors.white),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'delete',
-                                        child: Text(
-                                          'Delete User',
-                                          style: TextStyle(
-                                            color: Colors.redAccent,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                    icon: const Icon(
-                                      Icons.more_vert,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'Project Terbaru',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: ListView.separated(
-                    itemCount: _recentProjects.length,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    separatorBuilder: (_, __) =>
-                        const Divider(color: Color(0xFF2C2C2E), height: 1),
-                    itemBuilder: (context, index) {
-                      final project = _recentProjects[index];
-                      final status = (project['project_status'] ?? 'Planning')
-                          .toString();
-                      return ListTile(
-                        title: Text(
-                          (project['name'] ?? '-').toString(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          '${project['members_count'] ?? 0} member',
-                          style: const TextStyle(color: Colors.grey),
-                        ),
-                        trailing: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _statusColor(status),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            status,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'Task Terbaru',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: ListView.separated(
-                    itemCount: _recentTasks.length,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    separatorBuilder: (_, __) =>
-                        const Divider(color: Color(0xFF2C2C2E), height: 1),
-                    itemBuilder: (context, index) {
-                      final task = _recentTasks[index];
-                      final status = (task['status'] ?? '-').toString();
-                      return ListTile(
-                        title: Text(
-                          (task['title'] ?? '-').toString(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        trailing: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _statusColor(status),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            status,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'Asset Terbaru',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: ListView.separated(
-                    itemCount: _recentAssets.length,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    separatorBuilder: (_, __) =>
-                        const Divider(color: Color(0xFF2C2C2E), height: 1),
-                    itemBuilder: (context, index) {
-                      final asset = _recentAssets[index];
-                      final status = (asset['status'] ?? '-').toString();
-                      return ListTile(
-                        title: Text(
-                          (asset['name'] ?? '-').toString(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          (asset['category'] ?? '-').toString(),
-                          style: const TextStyle(color: Colors.grey),
-                        ),
-                        trailing: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _statusColor(status),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            status,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
+                  child: Text(
+                    _roleLabel(role),
+                    style: const TextStyle(
+                      color: AdminPalette.accent,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
+          PopupMenuButton<String>(
+            tooltip: 'Aksi akun',
+            color: AdminPalette.elevated,
+            onSelected: (value) {
+              switch (value) {
+                case 'projects':
+                  _viewUserProjects(user);
+                  break;
+                case 'password':
+                  _changeUserPassword(user);
+                  break;
+                case 'edit':
+                  _openUserDialog(user: user);
+                  break;
+                case 'delete':
+                  _deleteUser(user);
+                  break;
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'projects', child: Text('Lihat project')),
+              PopupMenuItem(value: 'password', child: Text('Ubah password')),
+              PopupMenuItem(value: 'edit', child: Text('Edit akun')),
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  'Hapus akun',
+                  style: TextStyle(color: AdminPalette.danger),
+                ),
+              ),
+            ],
+            icon: const Icon(
+              Icons.more_vert_rounded,
+              color: AdminPalette.muted,
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildActivitySection({
+    required String title,
+    required List<dynamic> items,
+    required String emptyMessage,
+    required String Function(dynamic) titleOf,
+    required String Function(dynamic) subtitleOf,
+    required String Function(dynamic) statusOf,
+    required IconData icon,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AdminSectionHeader(title: title, subtitle: '${items.length} item'),
+        if (items.isEmpty)
+          AdminSurface(
+            child: Text(
+              emptyMessage,
+              style: const TextStyle(color: AdminPalette.muted),
+            ),
+          )
+        else
+          AdminSurface(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var index = 0; index < items.length; index++) ...[
+                  ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: AdminPalette.elevated,
+                      child: Icon(icon, size: 19, color: AdminPalette.muted),
+                    ),
+                    title: Text(
+                      titleOf(items[index]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AdminPalette.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      subtitleOf(items[index]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: AdminPalette.muted),
+                    ),
+                    trailing: AdminStatusBadge(status: statusOf(items[index])),
+                  ),
+                  if (index < items.length - 1)
+                    const Divider(color: AdminPalette.border, height: 1),
+                ],
+              ],
+            ),
+          ),
+      ],
     );
   }
 
   Color _roleColor(String role) {
     switch (role.toLowerCase()) {
       case 'admin':
-        return const Color(0xFF2C2C2E);
+        return AdminPalette.accent;
       case 'project_lead':
       case 'owner':
-        return const Color(0xFFE67E22);
+        return AdminPalette.warning;
       case 'division_lead':
-        return const Color(0xFF454548);
+        return AdminPalette.success;
       default:
-        return const Color(0xFF2C2C2E);
+        return AdminPalette.muted;
     }
   }
 
-  Color _statusColor(String status) {
-    switch (status) {
-      case 'Active':
-      case 'Completed':
-      case 'Available':
-        return const Color(0xFF2ECC71);
-      case 'Review':
-      case 'In Progress':
-        return const Color(0xFFE67E22);
-      case 'Blocked':
-      case 'Maintenance':
-        return const Color(0xFFEF5350);
+  String _roleLabel(String role) {
+    switch (role.toLowerCase()) {
+      case 'admin':
+        return 'Admin';
+      case 'owner':
+        return 'Owner';
+      case 'project_lead':
+        return 'Project Lead';
+      case 'division_lead':
+        return 'Division Lead';
+      case 'user':
+        return 'User';
+      case 'member':
+        return 'Member';
       default:
-        return const Color(0xFF2C2C2E);
+        return role.replaceAll('_', ' ');
     }
   }
 }
@@ -806,57 +845,28 @@ class StatCard {
   final String label;
   final String value;
   final Color color;
+  final IconData icon;
 
   const StatCard({
     required this.label,
     required this.value,
     required this.color,
+    required this.icon,
   });
 }
 
 class StatCardView extends StatelessWidget {
   final StatCard item;
 
-  const StatCardView({required this.item});
+  const StatCardView({required this.item, super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: item.color.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Center(
-              child: Icon(Icons.trending_up_rounded, color: item.color),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            item.label,
-            style: const TextStyle(color: Colors.grey, fontSize: 12),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            item.value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
+    return AdminMetricCard(
+      label: item.label,
+      value: item.value,
+      icon: item.icon,
+      accent: item.color,
     );
   }
 }
