@@ -11,13 +11,21 @@ class ApiService {
   );
   static String get baseUrl {
     if (_configuredBaseUrl.isNotEmpty) {
-      return _configuredBaseUrl;
+      return normalizeApiBaseUrl(_configuredBaseUrl);
     }
 
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return 'http://10.0.2.2:8000/api';
     }
     return 'http://localhost:8000/api';
+  }
+
+  @visibleForTesting
+  static String normalizeApiBaseUrl(String url) {
+    final normalizedUrl = url.trim().replaceFirst(RegExp(r'/+$'), '');
+    return normalizedUrl.toLowerCase().endsWith('/api')
+        ? normalizedUrl
+        : '$normalizedUrl/api';
   }
 
   // Storage Global State
@@ -790,6 +798,43 @@ class ApiService {
           ? data['message'] ?? 'Gagal memuat asset'
           : 'Respons asset tidak valid',
     );
+  }
+
+  static Future<Map<String, dynamic>> updateAsset({
+    required int assetId,
+    required String name,
+    required String category,
+    required String location,
+    required String status,
+    required String description,
+    String? division,
+    String? photoDataUrl,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/assets/$assetId'),
+        headers: headers,
+        body: jsonEncode({
+          'name': name,
+          'category': category,
+          'location': location,
+          'status': status,
+          'description': description,
+          if (division != null) 'division': division,
+          if (photoDataUrl != null) 'photo_url': photoDataUrl,
+        }),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return {'success': true, 'data': data};
+      }
+      return {
+        'success': false,
+        'message': data['message'] ?? 'Gagal memperbarui asset',
+      };
+    } catch (error) {
+      return {'success': false, 'message': 'Koneksi error: $error'};
+    }
   }
 
   static Future<Map<String, dynamic>> approveAsset(

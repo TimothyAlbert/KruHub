@@ -765,44 +765,61 @@ class _TasksScreenState extends State<TasksScreen> {
             if (!formKey.currentState!.validate() || selectedFile == null) {
               return;
             }
-            final fileBytes = await selectedFile!.readAsBytes();
-            if (!context.mounted) return;
-            if (fileBytes.isEmpty) {
+            setSheetState(() => isSubmitting = true);
+            try {
+              final fileBytes = await selectedFile!.readAsBytes();
+              if (!context.mounted) return;
+              if (fileBytes.isEmpty) {
+                setSheetState(() => isSubmitting = false);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      _text(
+                        'Unable to read the selected file.',
+                        'File yang dipilih tidak dapat dibaca.',
+                      ),
+                    ),
+                  ),
+                );
+                return;
+              }
+
+              final result = await ApiService.submitTask(
+                taskId: taskId,
+                submissionNote: noteController.text.trim(),
+                fileBytes: fileBytes,
+                fileName: selectedFile!.name,
+              );
+              if (!mounted || !sheetContext.mounted) return;
+              if (result['success'] == true) {
+                Navigator.pop(sheetContext, true);
+                return;
+              }
+              setSheetState(() => isSubmitting = false);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
-                    _text(
-                      'Unable to read the selected file.',
-                      'File yang dipilih tidak dapat dibaca.',
-                    ),
+                    result['message'] ??
+                        _text(
+                          'Unable to submit task.',
+                          'Gagal mengirim tugas.',
+                        ),
                   ),
+                  backgroundColor: Colors.redAccent,
                 ),
               );
-              return;
-            }
-
-            setSheetState(() => isSubmitting = true);
-            final result = await ApiService.submitTask(
-              taskId: taskId,
-              submissionNote: noteController.text.trim(),
-              fileBytes: fileBytes,
-              fileName: selectedFile!.name,
-            );
-            if (!mounted || !sheetContext.mounted) return;
-            if (result['success'] == true) {
-              Navigator.pop(sheetContext, true);
-              return;
-            }
-            setSheetState(() => isSubmitting = false);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  result['message'] ??
-                      _text('Unable to submit task.', 'Gagal mengirim tugas.'),
+            } catch (error) {
+              if (!context.mounted || !sheetContext.mounted) return;
+              setSheetState(() => isSubmitting = false);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    '${_text('Unable to submit task', 'Gagal mengirim tugas')}: $error',
+                  ),
+                  backgroundColor: Colors.redAccent,
                 ),
-                backgroundColor: Colors.redAccent,
-              ),
-            );
+              );
+            }
           }
 
           return Padding(
@@ -855,45 +872,59 @@ class _TasksScreenState extends State<TasksScreen> {
                       onPressed: isSubmitting
                           ? null
                           : () async {
-                              final pickedFiles = await FilePicker.pickFiles(
-                                type: FileType.custom,
-                                allowedExtensions: const [
-                                  'pdf',
-                                  'doc',
-                                  'docx',
-                                  'xls',
-                                  'xlsx',
-                                  'ppt',
-                                  'pptx',
-                                  'txt',
-                                  'csv',
-                                  'jpg',
-                                  'jpeg',
-                                  'png',
-                                ],
-                              );
-                              if (pickedFiles.isEmpty) {
-                                return;
-                              }
-                              if (!context.mounted) return;
-                              final file = pickedFiles.single;
-                              final fileSize =
-                                  file.lengthSync() ?? await file.length() ?? 0;
-                              if (!context.mounted) return;
-                              if (fileSize > 10 * 1024 * 1024) {
+                              try {
+                                final pickedFiles = await FilePicker.pickFiles(
+                                  type: FileType.custom,
+                                  allowedExtensions: const [
+                                    'pdf',
+                                    'doc',
+                                    'docx',
+                                    'xls',
+                                    'xlsx',
+                                    'ppt',
+                                    'pptx',
+                                    'txt',
+                                    'csv',
+                                    'jpg',
+                                    'jpeg',
+                                    'png',
+                                  ],
+                                );
+                                if (pickedFiles.isEmpty) {
+                                  return;
+                                }
+                                if (!context.mounted) return;
+                                final file = pickedFiles.single;
+                                final fileSize =
+                                    file.lengthSync() ??
+                                    await file.length() ??
+                                    0;
+                                if (!context.mounted) return;
+                                if (fileSize > 10 * 1024 * 1024) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        _text(
+                                          'The file must be 10 MB or smaller.',
+                                          'Ukuran file maksimal 10 MB.',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                setSheetState(() => selectedFile = file);
+                              } catch (error) {
+                                if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      _text(
-                                        'The file must be 10 MB or smaller.',
-                                        'Ukuran file maksimal 10 MB.',
-                                      ),
+                                      '${_text('Unable to select file', 'Tidak dapat memilih file')}: $error',
                                     ),
+                                    backgroundColor: Colors.redAccent,
                                   ),
                                 );
-                                return;
                               }
-                              setSheetState(() => selectedFile = file);
                             },
                       icon: const Icon(Icons.attach_file),
                       label: Text(
@@ -1003,7 +1034,7 @@ class _TasksScreenState extends State<TasksScreen> {
     }
   }
 
-  void _showTaskDetail(Map<String, dynamic> task) {
+  Future<void> _showTaskDetail(Map<String, dynamic> task) async {
     final title = task['title'] ?? _text('Untitled task', 'Tugas tanpa judul');
     final status = task['status'] ?? 'Assigned';
     final division = task['division'] ?? 'General';
@@ -1020,7 +1051,7 @@ class _TasksScreenState extends State<TasksScreen> {
         .isNotEmpty;
     final submissionNote = (task['submission_note'] ?? '').toString();
 
-    showModalBottomSheet(
+    final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF1B1B1D),
@@ -1088,11 +1119,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 value: false,
                 onChanged: (checked) {
                   if (checked != true) return;
-                  Navigator.pop(context);
-                  _updateTaskStatus(
-                    Map<String, dynamic>.from(task),
-                    'On Progress',
-                  );
+                  Navigator.pop(context, 'start');
                 },
                 title: Text(
                   _text(
@@ -1110,10 +1137,7 @@ class _TasksScreenState extends State<TasksScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _openSubmitTaskSheet(Map<String, dynamic>.from(task));
-                  },
+                  onPressed: () => Navigator.pop(context, 'submit'),
                   icon: const Icon(Icons.upload_file),
                   label: Text(
                     _text('Submit completed work', 'Kirim hasil pekerjaan'),
@@ -1126,10 +1150,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _approveTask(task, 'Rejected');
-                      },
+                      onPressed: () => Navigator.pop(context, 'reject'),
                       icon: const Icon(Icons.close),
                       label: Text(_text('Request changes', 'Minta perbaikan')),
                     ),
@@ -1137,10 +1158,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _approveTask(task, 'Approved');
-                      },
+                      onPressed: () => Navigator.pop(context, 'approve'),
                       icon: const Icon(Icons.check),
                       label: Text(_text('Approve', 'Setujui')),
                     ),
@@ -1152,6 +1170,22 @@ class _TasksScreenState extends State<TasksScreen> {
         ),
       ),
     );
+
+    if (!mounted) return;
+    switch (action) {
+      case 'start':
+        await _updateTaskStatus(Map<String, dynamic>.from(task), 'On Progress');
+        break;
+      case 'submit':
+        await _openSubmitTaskSheet(Map<String, dynamic>.from(task));
+        break;
+      case 'reject':
+        await _approveTask(task, 'Rejected');
+        break;
+      case 'approve':
+        await _approveTask(task, 'Approved');
+        break;
+    }
   }
 
   @override

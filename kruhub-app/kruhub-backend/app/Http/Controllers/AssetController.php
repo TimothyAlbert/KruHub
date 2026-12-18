@@ -140,9 +140,10 @@ class AssetController extends Controller
         $team = Team::findOrFail($teamId);
         $this->authorizeProjectAccess($team, $request->user());
         $asset = Asset::where('team_id', $teamId)->findOrFail($id);
-        $userDivision = $team->getUserDivision($request->user());
-
-        if (!$this->canManageProject($team, $request->user()) && $userDivision !== $asset->division) {
+        if (
+            !$this->canManageProject($team, $request->user()) &&
+            !$team->canManageDivision($request->user(), $asset->division)
+        ) {
             return response()->json(['message' => 'Anda tidak memiliki izin mengubah asset ini.'], 403);
         }
 

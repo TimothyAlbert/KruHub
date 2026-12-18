@@ -718,6 +718,89 @@ class DynamicAppFlowsTest extends TestCase
         ], $headers)->assertForbidden();
     }
 
+    public function test_asset_edit_and_detail_access_follow_project_and_division_roles(): void
+    {
+        $owner = User::factory()->create();
+        $projectLead = User::factory()->create();
+        $divisionLead = User::factory()->create();
+        $divisionMember = User::factory()->create();
+        $team = Team::create([
+            'name' => 'Asset Access Project',
+            'team_code' => 'KRU-ASSET-ACCESS-001',
+            'owner_id' => $owner->id,
+        ]);
+        $team->members()->attach($owner->id, ['role' => 'owner']);
+        $team->members()->attach($projectLead->id, ['role' => 'project_lead']);
+        $design = Division::create([
+            'team_id' => $team->id,
+            'name' => 'Design',
+            'slug' => 'design',
+        ]);
+        Division::create([
+            'team_id' => $team->id,
+            'name' => 'Finance',
+            'slug' => 'finance',
+        ]);
+        $team->members()->attach($divisionLead->id, [
+            'role' => 'member',
+            'division_role' => 'division_lead',
+            'division_id' => $design->id,
+        ]);
+        $team->members()->attach($divisionMember->id, [
+            'role' => 'member',
+            'division_id' => $design->id,
+        ]);
+        $designAsset = Asset::create([
+            'team_id' => $team->id,
+            'name' => 'Design Camera',
+            'category' => 'Equipment',
+            'division' => 'Design',
+            'location' => 'Studio',
+            'description' => 'Camera for the design team.',
+            'created_by' => $owner->id,
+        ]);
+        $financeAsset = Asset::create([
+            'team_id' => $team->id,
+            'name' => 'Finance Laptop',
+            'category' => 'Equipment',
+            'division' => 'Finance',
+            'location' => 'Office',
+            'created_by' => $owner->id,
+        ]);
+        $headers = ['X-Project-ID' => (string) $team->id];
+
+        Sanctum::actingAs($divisionLead);
+        $this->getJson('/api/assets/'.$designAsset->id, $headers)
+            ->assertOk()
+            ->assertJsonPath('description', 'Camera for the design team.');
+        $this->getJson('/api/assets/'.$financeAsset->id, $headers)
+            ->assertForbidden();
+        $this->putJson('/api/assets/'.$designAsset->id, [
+            'name' => 'Design Camera Updated',
+        ], $headers)->assertOk();
+        $this->putJson('/api/assets/'.$designAsset->id, [
+            'division' => 'Finance',
+        ], $headers)->assertForbidden();
+        $this->putJson('/api/assets/'.$financeAsset->id, [
+            'name' => 'Finance Laptop Updated',
+        ], $headers)->assertForbidden();
+
+        Sanctum::actingAs($divisionMember);
+        $this->putJson('/api/assets/'.$designAsset->id, [
+            'name' => 'Member Cannot Edit',
+        ], $headers)->assertForbidden();
+
+        Sanctum::actingAs($projectLead);
+        $this->putJson('/api/assets/'.$financeAsset->id, [
+            'name' => 'Finance Laptop Updated',
+        ], $headers)->assertOk();
+
+        Sanctum::actingAs($owner);
+        $this->putJson('/api/assets/'.$financeAsset->id, [
+            'name' => 'Owner Updated Finance Laptop',
+        ], $headers)->assertOk();
+    }
+
     public function test_task_and_asset_approval_cannot_be_set_during_creation(): void
     {
         $owner = User::factory()->create();

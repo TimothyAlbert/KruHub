@@ -21,7 +21,11 @@ class _AssetsScreenState extends State<AssetsScreen> {
   List<dynamic> _assets = [];
   bool _isLoading = true;
   bool _canCreateAsset = false;
+  bool _canManageAllAssets = false;
+  bool _isDivisionLead = false;
+  String? _currentUserDivision;
   String _defaultDivision = 'General';
+  List<String> _divisionOptions = [];
   String? _selectedDivision;
   String? _selectedStatus;
   String? _selectedApprovalStatus;
@@ -58,7 +62,11 @@ class _AssetsScreenState extends State<AssetsScreen> {
         setState(() {
           _assets = [];
           _canCreateAsset = false;
+          _canManageAllAssets = false;
+          _isDivisionLead = false;
+          _currentUserDivision = null;
           _defaultDivision = 'General';
+          _divisionOptions = [];
           _isLoading = false;
         });
       }
@@ -75,6 +83,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
         search: _searchQuery,
       );
       final members = await ApiService.getTeamMembers();
+      final project = await ApiService.getTeamDetails();
       Map<String, dynamic>? currentMember;
       for (final member in members) {
         if (member is Map &&
@@ -83,24 +92,50 @@ class _AssetsScreenState extends State<AssetsScreen> {
           break;
         }
       }
-      final role = (currentMember?['role'] ?? 'member')
-          .toString()
-          .toLowerCase();
-      final divisionRole = (currentMember?['division_role'] ?? '')
-          .toString()
-          .toLowerCase();
-      final canCreate =
+      final role =
+          (currentMember?['role'] ??
+                  currentMember?['pivot']?['role'] ??
+                  ApiService.currentUserRole ??
+                  'member')
+              .toString()
+              .toLowerCase();
+      final divisionRole =
+          (currentMember?['division_role'] ??
+                  currentMember?['pivot']?['division_role'] ??
+                  '')
+              .toString()
+              .toLowerCase();
+      final canManageAllAssets =
+          ApiService.isCurrentUserAdmin ||
           currentMember?['can_manage_members'] == true ||
-          currentMember?['can_manage_this_member'] == true ||
           role == 'owner' ||
-          role == 'project_lead' ||
-          divisionRole == 'division_lead';
+          role == 'project_lead';
+      final isDivisionLead = divisionRole == 'division_lead';
+      final canCreate = canManageAllAssets || isDivisionLead;
+      final projectDivisions = project['divisions'];
+      final divisionOptions = projectDivisions is List
+          ? projectDivisions
+                .whereType<Map>()
+                .map((division) => (division['name'] ?? '').toString().trim())
+                .where((name) => name.isNotEmpty)
+                .toSet()
+                .toList()
+          : <String>[];
+      divisionOptions.sort();
+      final memberDivision = (currentMember?['division'] ?? '').toString();
       if (mounted) {
         setState(() {
           _assets = assets;
           _canCreateAsset = canCreate;
-          _defaultDivision = (currentMember?['division'] ?? 'General')
-              .toString();
+          _canManageAllAssets = canManageAllAssets;
+          _isDivisionLead = isDivisionLead;
+          _currentUserDivision = memberDivision.isEmpty ? null : memberDivision;
+          _divisionOptions = divisionOptions;
+          _defaultDivision = divisionOptions.contains(memberDivision)
+              ? memberDivision
+              : divisionOptions.isNotEmpty
+              ? divisionOptions.first
+              : '';
           _isLoading = false;
         });
       }
@@ -117,6 +152,13 @@ class _AssetsScreenState extends State<AssetsScreen> {
         );
       }
     }
+  }
+
+  bool _canEditAsset(Map<String, dynamic> asset) {
+    if (_canManageAllAssets) return true;
+    return _isDivisionLead &&
+        (asset['division'] ?? 'General').toString().toLowerCase() ==
+            _currentUserDivision?.toLowerCase();
   }
 
   Future<void> _openFilterSheet() async {
@@ -293,8 +335,12 @@ class _AssetsScreenState extends State<AssetsScreen> {
     final nameController = TextEditingController();
     final categoryController = TextEditingController();
     final locationController = TextEditingController();
-    final divisionController = TextEditingController(text: _defaultDivision);
     final descriptionController = TextEditingController();
+    String? selectedDivision = _divisionOptions.contains(_defaultDivision)
+        ? _defaultDivision
+        : _divisionOptions.isNotEmpty
+        ? _divisionOptions.first
+        : null;
     String status = 'Available';
     String? photoDataUrl = initialPhotoDataUrl;
 
@@ -397,14 +443,42 @@ class _AssetsScreenState extends State<AssetsScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      TextField(
-                        controller: divisionController,
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedDivision,
+                        dropdownColor: const Color(0xFF1C1C1E),
                         style: const TextStyle(color: Colors.white),
                         decoration: InputDecoration(
                           labelText: _text('Division', 'Divisi'),
                           labelStyle: TextStyle(color: Colors.grey),
                         ),
+                        items: _divisionOptions
+                            .map(
+                              (division) => DropdownMenuItem<String>(
+                                value: division,
+                                child: Text(division),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (value) =>
+                            setDialogState(() => selectedDivision = value),
                       ),
+                      if (_divisionOptions.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              _text(
+                                'Add a division to this project before creating an asset.',
+                                'Tambahkan divisi ke project ini sebelum membuat aset.',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.orangeAccent,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
                         initialValue: status,
@@ -454,7 +528,9 @@ class _AssetsScreenState extends State<AssetsScreen> {
                   ),
                 ),
                 ElevatedButton(
-                  onPressed: () => Navigator.pop(context, true),
+                  onPressed: selectedDivision == null
+                      ? null
+                      : () => Navigator.pop(context, true),
                   child: Text(_text('Save asset', 'Simpan aset')),
                 ),
               ],
@@ -464,12 +540,11 @@ class _AssetsScreenState extends State<AssetsScreen> {
       },
     );
 
-    if (shouldSubmit != true) return;
+    if (shouldSubmit != true || selectedDivision == null) return;
 
     final name = nameController.text.trim();
     final category = categoryController.text.trim();
     final location = locationController.text.trim();
-    final division = divisionController.text.trim();
     final description = descriptionController.text.trim();
 
     if (name.isEmpty || category.isEmpty || location.isEmpty) {
@@ -493,7 +568,7 @@ class _AssetsScreenState extends State<AssetsScreen> {
       name: name,
       category: category,
       location: location,
-      division: division.isEmpty ? 'General' : division,
+      division: selectedDivision,
       status: status,
       description: description,
       photoDataUrl: photoDataUrl,
@@ -520,6 +595,453 @@ class _AssetsScreenState extends State<AssetsScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _showEditAssetDialog(Map<String, dynamic> asset) async {
+    final assetId = int.tryParse(asset['id']?.toString() ?? '');
+    if (assetId == null) return;
+
+    final nameController = TextEditingController(
+      text: asset['name']?.toString() ?? '',
+    );
+    final categoryController = TextEditingController(
+      text: asset['category']?.toString() ?? '',
+    );
+    final locationController = TextEditingController(
+      text: asset['location']?.toString() ?? '',
+    );
+    final descriptionController = TextEditingController(
+      text: asset['description']?.toString() ?? '',
+    );
+    final originalDivision = (asset['division'] ?? 'General').toString();
+    final divisionOptions = <String>{
+      ..._divisionOptions,
+      originalDivision,
+    }.where((division) => division.isNotEmpty).toList()..sort();
+    String? selectedDivision = divisionOptions.contains(originalDivision)
+        ? originalDivision
+        : null;
+    String status = (asset['status'] ?? 'Available').toString();
+    String? newPhotoDataUrl;
+    final existingPhotoUrl = asset['photo_url']?.toString();
+
+    final shouldSave = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1E),
+          title: Text(
+            _text('Edit asset', 'Edit aset'),
+            style: const TextStyle(color: Colors.white),
+          ),
+          content: SingleChildScrollView(
+            child: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildAssetPhoto(
+                    newPhotoDataUrl ?? existingPhotoUrl,
+                    height: 160,
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () => _pickAssetImage(
+                      source: ImageSource.gallery,
+                      onSelected: (dataUrl) =>
+                          setDialogState(() => newPhotoDataUrl = dataUrl),
+                    ),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(_text('Change photo', 'Ubah foto')),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: nameController,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Asset name', 'Nama aset'),
+                      labelStyle: const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: categoryController,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Category', 'Kategori'),
+                      labelStyle: const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: locationController,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Location', 'Lokasi'),
+                      labelStyle: const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_canManageAllAssets)
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedDivision,
+                      dropdownColor: const Color(0xFF1C1C1E),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        labelText: _text('Division', 'Divisi'),
+                        labelStyle: const TextStyle(color: Colors.grey),
+                      ),
+                      items: divisionOptions
+                          .map(
+                            (division) => DropdownMenuItem<String>(
+                              value: division,
+                              child: Text(division),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) =>
+                          setDialogState(() => selectedDivision = value),
+                    )
+                  else
+                    InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: _text('Division', 'Divisi'),
+                        labelStyle: const TextStyle(color: Colors.grey),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          originalDivision,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: status,
+                    dropdownColor: const Color(0xFF1C1C1E),
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Status', 'Status'),
+                      labelStyle: const TextStyle(color: Colors.grey),
+                    ),
+                    items: ['Available', 'In Use', 'Maintenance']
+                        .map(
+                          (value) => DropdownMenuItem<String>(
+                            value: value,
+                            child: Text(_assetStatusLabel(value)),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) =>
+                        setDialogState(() => status = value ?? status),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: descriptionController,
+                    maxLines: 3,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: _text('Description', 'Deskripsi'),
+                      labelStyle: const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(_text('Cancel', 'Batal')),
+            ),
+            ElevatedButton(
+              onPressed: _canManageAllAssets && selectedDivision == null
+                  ? null
+                  : () => Navigator.pop(context, true),
+              child: Text(_text('Save changes', 'Simpan perubahan')),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (shouldSave == true) {
+      final name = nameController.text.trim();
+      final category = categoryController.text.trim();
+      final location = locationController.text.trim();
+      if (name.isEmpty || category.isEmpty || location.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _text(
+                  'Name, category, and location are required.',
+                  'Nama, kategori, dan lokasi wajib diisi.',
+                ),
+              ),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        }
+      } else {
+        final result = await ApiService.updateAsset(
+          assetId: assetId,
+          name: name,
+          category: category,
+          location: location,
+          status: status,
+          description: descriptionController.text.trim(),
+          division: _canManageAllAssets ? selectedDivision : null,
+          photoDataUrl: newPhotoDataUrl,
+        );
+        if (!mounted) return;
+        if (result['success'] == true) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _text('Asset updated.', 'Aset berhasil diperbarui.'),
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+          await _fetchAssets();
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                result['message'] ??
+                    _text('Unable to update asset.', 'Gagal memperbarui aset.'),
+              ),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        }
+      }
+    }
+
+    nameController.dispose();
+    categoryController.dispose();
+    locationController.dispose();
+    descriptionController.dispose();
+  }
+
+  Future<void> _showAssetDetails(Map<String, dynamic> asset) async {
+    final task = asset['task'] is Map
+        ? Map<String, dynamic>.from(asset['task'] as Map)
+        : null;
+    final approver = asset['approver'] is Map
+        ? Map<String, dynamic>.from(asset['approver'] as Map)
+        : null;
+    final canEdit = _canEditAsset(asset);
+
+    final editRequested = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF1B1B1D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              _buildAssetPhoto(asset['photo_url']?.toString(), height: 200),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      (asset['name'] ?? '').toString(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  _buildStatusBadge(
+                    (asset['status'] ?? 'Available').toString(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _buildAssetDetailRow(
+                Icons.category_outlined,
+                _text('Category', 'Kategori'),
+                (asset['category'] ?? '-').toString(),
+              ),
+              _buildAssetDetailRow(
+                Icons.apartment_outlined,
+                _text('Division', 'Divisi'),
+                (asset['division'] ?? 'General').toString(),
+              ),
+              _buildAssetDetailRow(
+                Icons.location_on_outlined,
+                _text('Location', 'Lokasi'),
+                (asset['location'] ?? '-').toString(),
+              ),
+              _buildAssetDetailRow(
+                Icons.fact_check_outlined,
+                _text('Approval', 'Persetujuan'),
+                _approvalStatusLabel(
+                  (asset['approval_status'] ?? 'Pending').toString(),
+                ),
+              ),
+              if (approver != null)
+                _buildAssetDetailRow(
+                  Icons.verified_user_outlined,
+                  _text('Approved by', 'Disetujui oleh'),
+                  (approver['name'] ?? '-').toString(),
+                ),
+              if (task != null)
+                _buildAssetDetailRow(
+                  Icons.task_alt_outlined,
+                  _text('Related task', 'Tugas terkait'),
+                  (task['title'] ?? '-').toString(),
+                ),
+              if ((asset['description'] ?? '')
+                  .toString()
+                  .trim()
+                  .isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _text('Description', 'Deskripsi'),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  asset['description'].toString(),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetContext, false),
+                      child: Text(_text('Close', 'Tutup')),
+                    ),
+                  ),
+                  if (canEdit) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () => Navigator.pop(sheetContext, true),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: Text(_text('Edit asset', 'Edit aset')),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (editRequested == true && mounted) {
+      await _showEditAssetDialog(asset);
+    }
+  }
+
+  Widget _buildAssetPhoto(String? photoUrl, {required double height}) {
+    Widget image;
+    if (photoUrl == null || photoUrl.isEmpty) {
+      image = const Icon(
+        Icons.inventory_2_outlined,
+        color: Colors.white54,
+        size: 44,
+      );
+    } else if (photoUrl.startsWith('data:image/')) {
+      try {
+        final commaIndex = photoUrl.indexOf(',');
+        image = commaIndex < 0
+            ? const Icon(Icons.broken_image_outlined, color: Colors.white54)
+            : Image.memory(
+                base64Decode(photoUrl.substring(commaIndex + 1)),
+                width: double.infinity,
+                height: height,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const Icon(
+                  Icons.broken_image_outlined,
+                  color: Colors.white54,
+                ),
+              );
+      } on FormatException {
+        image = const Icon(Icons.broken_image_outlined, color: Colors.white54);
+      }
+    } else if (photoUrl.startsWith('https://') ||
+        photoUrl.startsWith('http://')) {
+      image = Image.network(
+        photoUrl,
+        width: double.infinity,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) =>
+            const Icon(Icons.broken_image_outlined, color: Colors.white54),
+      );
+    } else {
+      image = const Icon(Icons.broken_image_outlined, color: Colors.white54);
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        width: double.infinity,
+        height: height,
+        alignment: Alignment.center,
+        color: const Color(0xFF2C2C2E),
+        child: image,
+      ),
+    );
+  }
+
+  Widget _buildAssetDetailRow(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: Colors.white54, size: 20),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 100,
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.white54, fontSize: 13),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   String _assetStatusLabel(String status) => switch (status) {
@@ -705,7 +1227,9 @@ class _AssetsScreenState extends State<AssetsScreen> {
                                         const AlwaysScrollableScrollPhysics(),
                                     itemCount: _assets.length,
                                     itemBuilder: (context, index) {
-                                      final asset = _assets[index];
+                                      final asset = Map<String, dynamic>.from(
+                                        _assets[index] as Map,
+                                      );
                                       final name = asset['name'] ?? '';
                                       final category =
                                           asset['category'] ?? 'General';
@@ -714,76 +1238,99 @@ class _AssetsScreenState extends State<AssetsScreen> {
                                       final location =
                                           asset['location'] ?? 'Studio';
 
-                                      return Container(
-                                        margin: const EdgeInsets.only(
-                                          bottom: 12,
-                                        ),
-                                        padding: const EdgeInsets.all(16),
-                                        decoration:
-                                            KruHubVisuals.cardDecoration(),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
-                                              children: [
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 12,
-                                                        vertical: 6,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(
-                                                      0xFF2C2C2E,
-                                                    ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          12,
+                                      return GestureDetector(
+                                        onTap: () => _showAssetDetails(asset),
+                                        child: Container(
+                                          margin: const EdgeInsets.only(
+                                            bottom: 12,
+                                          ),
+                                          padding: const EdgeInsets.all(16),
+                                          decoration:
+                                              KruHubVisuals.cardDecoration(),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 12,
+                                                          vertical: 6,
                                                         ),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                        0xFF2C2C2E,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            12,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      category,
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 12,
+                                                      ),
+                                                    ),
                                                   ),
-                                                  child: Text(
-                                                    category,
+                                                  const Spacer(),
+                                                  if (_canEditAsset(asset))
+                                                    IconButton(
+                                                      tooltip: _text(
+                                                        'Edit asset',
+                                                        'Edit aset',
+                                                      ),
+                                                      onPressed: () =>
+                                                          _showEditAssetDialog(
+                                                            asset,
+                                                          ),
+                                                      icon: const Icon(
+                                                        Icons.edit_outlined,
+                                                        color: Colors.white70,
+                                                        size: 20,
+                                                      ),
+                                                    ),
+                                                  _buildStatusBadge(status),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 12),
+                                              Text(
+                                                name,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 12),
+                                              Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.location_on_outlined,
+                                                    color: Colors.grey,
+                                                    size: 14,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Text(
+                                                    location,
                                                     style: const TextStyle(
-                                                      color: Colors.white,
+                                                      color: Colors.grey,
                                                       fontSize: 12,
                                                     ),
                                                   ),
-                                                ),
-                                                _buildStatusBadge(status),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 12),
-                                            Text(
-                                              name,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 12),
-                                            Row(
-                                              children: [
-                                                const Icon(
-                                                  Icons.location_on_outlined,
-                                                  color: Colors.grey,
-                                                  size: 14,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  location,
-                                                  style: const TextStyle(
-                                                    color: Colors.grey,
-                                                    fontSize: 12,
+                                                  const Spacer(),
+                                                  Icon(
+                                                    Icons.open_in_new_rounded,
+                                                    color: Colors.white38,
+                                                    size: 16,
                                                   ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
+                                                ],
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       );
                                     },

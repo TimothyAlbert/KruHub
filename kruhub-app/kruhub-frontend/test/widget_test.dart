@@ -35,6 +35,21 @@ void main() {
     expect(ApiService.baseUrl, 'http://10.0.2.2:8000/api');
   });
 
+  test('API base URL always has exactly one api prefix', () {
+    expect(
+      ApiService.normalizeApiBaseUrl(
+        'https://merchant-lindsay-accepted-recipe.trycloudflare.com/',
+      ),
+      'https://merchant-lindsay-accepted-recipe.trycloudflare.com/api',
+    );
+    expect(
+      ApiService.normalizeApiBaseUrl(
+        'https://merchant-lindsay-accepted-recipe.trycloudflare.com/api/',
+      ),
+      'https://merchant-lindsay-accepted-recipe.trycloudflare.com/api',
+    );
+  });
+
   testWidgets('greeting header handles a long name on a narrow screen', (
     WidgetTester tester,
   ) async {
